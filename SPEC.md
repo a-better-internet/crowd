@@ -1,0 +1,543 @@
+# Crowd Engine — Specification
+
+Status: **DRAFT, awaiting user approval.** Every decision below is **PROPOSED** until the user
+approves it. Source: `docs/Crowd_Engine_Brief.pdf` (Dec 2026). Project rules: `CLAUDE.md`.
+
+---
+
+## 1. Goals and non-goals
+
+### Goals (from the brief)
+1. **Human but unintelligible.** It sounds like people talking, but no word can be made out
+   to compete with dialogue.
+2. **Crowds are conversations.** Agents talk in groups of 2–5 that take turns, overlap,
+   interrupt, pause and laugh. They are not hundreds of separate monologues.
+3. **Moods that travel.** An event dropped at a point spreads outward at a set speed. Agents
+   nearer the event react first and harder.
+4. **Mixer-friendly output.** Seamless loopable beds, stems split by distance (near / mid /
+   far) and reaction one-shots.
+5. **One HTML file**, every sound synthesised (sample mode uses only files the user loads).
+6. **Scale.** 500+ agents in real time on a laptop, through three levels of detail.
+
+### Non-goals (v1)
+- Any real or intelligible language, text-to-speech, lip-sync or scripted lines.
+- A game runtime or live game integration (brief stretch idea).
+- Chants or songs locked to a tempo (stretch idea). Free-running stadium claps and stomps
+  are in scope.
+- The POV Box link (stretch idea; see open question Q9).
+- Multichannel output (5.1, 7.1, Ambisonics). v1 outputs stereo or binaural only.
+- DAW plugin, MIDI/OSC control, microphone input, cloud features, collaboration.
+- Phones and tablets. The target is desktop browsers at 1280×800 or larger.
+- Bit-identical renders across different browser engines (see D18).
+
+---
+
+## 2. Users and typical jobs
+
+| User | What they need | Main output |
+|---|---|---|
+| Film/TV editor or sound designer | Walla under dialogue that never competes with the lines | Looped bed in 3 stems, scripted renders |
+| Game audio designer | Crowd beds and reactions to place in middleware | Loops plus reaction one-shots (several variations) |
+| Theatre sound designer | Long beds and cues (a crowd falls silent, a roar) | Long loops and scripted renders |
+
+Jobs that act as acceptance scenes (each is a preset or a preset plus an event):
+1. **Café murmur** with cups and chairs under dialogue: café preset as a loop.
+2. **Market**: vendors call out, shoppers walk past the listener (walkers, callers).
+3. **Stadium**: restless, then a roar when a goal is scored (Goal event, sweep).
+4. **Quiet street turns to panic**: a Danger event starts in one corner (screams, running).
+5. **Restaurant falls silent**: a Hush event spreads toward the speaker.
+
+---
+
+## 3. Decisions (all PROPOSED)
+
+### Architecture
+
+**D1. The whole engine runs inside one AudioWorklet: simulation and DSP.** Agents,
+conversations, mood, scheduling and synthesis all run in a single `AudioWorkletProcessor`
+loaded from an inline Blob URL, clocked by sample time. The main thread sends user edits
+(zones, settings, events stamped with a sample time). It receives state snapshots at 30 Hz
+(positions, mood, speaking, LOD tier, as a transferred `Float32Array`) to draw the map.
+*Reason:* offline export uses the same code in an `OfflineAudioContext`, with the full scene
+and timeline sent before `startRendering()`. The export is then deterministic and matches
+the preview. If the simulation ran on the main thread, its messages would race an offline
+render that runs faster than real time.
+
+**D2. No SharedArrayBuffer.** The app communicates with `postMessage` and transferables.
+*Reason:* a single file opened from `file://` cannot be cross-origin isolated, so
+SharedArrayBuffer is not available.
+
+**D3. Control rate and memory.** Audio is processed in 128-frame quanta. The simulation
+ticks every 4 quanta (about 10.7 ms at 48 kHz). The mood field updates at 20 Hz and is
+spread across ticks (1/5 of the agents per tick). Every buffer is preallocated, with fixed
+pools (max 1,000 agents, 32 near voices, 8 clusters × 4 lanes, 2,048 pending events).
+*Reason:* the CLAUDE.md rule that nothing allocates in the render loop, and an even CPU load.
+
+**D4. Worklet outputs.** The worklet has three stereo outputs: near, mid and far. Each goes
+to its own `ConvolverNode` (D13) plus a dry path. All three are summed to the master. A
+soft clipper sits on the master in preview only, never in export. *Reason:* stems are
+produced natively and add up exactly to the mix.
+
+**D5. Fixed 48 kHz.** Both contexts are created with `sampleRate: 48000`, and the browser
+resamples to the device. *Reason:* 48 kHz is the film/TV delivery standard. A fixed rate
+also keeps the DSP tuning and determinism simple.
+
+### Language
+
+**D6. Phoneme inventory.** The engine has its own phoneme alphabet: 8 vowels
+(i e ɛ a ɔ o u ə), 2 optional "colour" vowels (y ø), and 18 consonants
+(p t k b d g m n l r s ʃ f v z h j w). Syllable shapes are V, CV, CVC and CCV, with
+weights per flavour. Phrases are 3–12 syllables. Backchannels ("mm", "uh-hm") are a
+separate non-word class.
+
+**D7. Four language flavours plus Custom.** Each flavour sets phoneme weights, shape
+weights, syllable rate and articulation.
+
+| Flavour | Character | Shapes | Rate (syll/s) |
+|---|---|---|---|
+| Continental (default) | Balanced 5-vowel feel, generic European | CV 55%, CVC 30%, V 10%, CCV 5% | 5.5 |
+| Flowing | Open vowels, sonorants (l m n r), legato | CV 70%, V 20%, CVC 10% | 5.0 |
+| Clipped | Stops, short vowels, staccato | CVC 55%, CV 35%, CCV 10% | 6.5 |
+| Murmur | Nasals, low rate, low effort (library, restaurant) | CV 60%, CVC 30%, V 10% | 4.0 |
+
+Custom exposes the weight tables in a panel.
+
+**D8. Real-word blocklist: phonemic, two tiers, about 1,800 entries, English only in v1
+(Q7).** Words are stored in the engine's own phoneme alphabet. Spelling is irrelevant,
+because what matters is what the voice can actually produce.
+- **Tier A, "salient", about 300 entries:** attention-grabbing words that are blocked even
+  as a single syllable. These are yes/no/hey/stop/help/fire, numbers 1–20, common first
+  names and swear words. Swear words also block any match within one phoneme of them.
+- **Tier B, "common", about 1,500 entries:** words of 2+ syllables taken from the
+  ~5,000 most frequent English words (hello, sorry, okay, money, really…). They are checked
+  against every window of 2–3 consecutive syllables, including across word boundaries.
+- A match re-rolls the syllable, up to 8 tries, then falls back to a "safe" syllable.
+
+*Reason:* a large share of CV syllables are English monosyllables ("no", "me", "go",
+"see"). Blocking them all would gut the inventory. Monosyllables buried in fast babble
+without word boundaries are not heard as words unless they are salient. The data is about
+15 KB inline. Lists are hand-transcribed by the builder and reviewed by the user.
+
+**D9. Prosody.**
+- Declination: F0 falls 12% across a phrase.
+- About 20% of phrases are questions, which end with a +25% F0 rise.
+- Stress falls every 2–3 syllables. Stressed syllables are 1.4× longer, +3 dB and +8% F0.
+- Phrase-final lengthening is 1.3×.
+- Pauses: 150–400 ms between phrases inside a turn.
+
+### Voices
+
+**D10. Near voice: Klatt-style cascade formant synthesiser.**
+- *Source:* a Rosenberg glottal pulse from a wavetable, with jitter 0.5–1.5%, shimmer and
+  breath noise gated by glottal phase.
+- *Vocal tract:* 4 cascaded resonators (F1–F4). Targets move in log-frequency over
+  30–60 ms. A nasal pole/zero pair is added for m and n.
+- *Consonants:* a parallel noise branch (s at 5–8 kHz, ʃ at 2.5–4 kHz, f broadband and
+  quiet). Stops are a silence, a 10 ms burst, then aspiration.
+- *Per-agent traits:* register (F0 85–260 Hz), vocal tract length factor (0.82–1.18,
+  scales all formants), breathiness, roughness and jitter.
+- *Reason:* the cascade form gets the relative formant levels of vowels right for free,
+  with few parameters. Cost is about 150 operations per sample per voice.
+
+**D11. Level of detail (LOD).**
+
+| Tier | Who | Render | Count |
+|---|---|---|---|
+| Near | Closest speaking agents inside the near radius | Full D10 voice, own position | 24 default (setting 8–32) |
+| Mid | Within the mid radius, or near-radius overflow | 8 cluster voices. Each covers a 45° sector around the listener and has up to 4 *lanes*. Each lane is one active speaker with its own pulse source and F1/F2; F3/F4 and the spatial position are shared per cluster. | 8 × 4 = 32 lanes |
+| Far | Everyone else | Babble bed: windowed speech-shaped noise grains, triggered at each far agent's syllable onsets, filtered by the long-term average speech spectrum and grouped into 8 sectors, with a faint voiced pulse layer for "voiciness" | Unbounded |
+
+- **Hysteresis and fades:** an agent must move 1 m past a boundary to change tier, and the
+  crossfade takes 400 ms. The agent's syllable schedule continues unchanged through it.
+- **Mid lanes:** when a cluster has more than 4 speakers, the 4 loudest get lanes and the
+  rest move to the far bed.
+- *Reason:* this follows the brief's three tiers. Building the bed from grains makes every
+  sound a discrete event with a finite tail, which the loop method (D15) relies on.
+
+**D12. Mood drives the voice.**
+
+| Parameter | Low energy → high energy |
+|---|---|
+| Pitch | +0 → +6 semitones |
+| Pitch range | ×0.7 → ×1.8 |
+| Loudness | −6 → +12 dB |
+| Speaking rate | ×0.85 → ×1.35 |
+
+- Above energy 0.75 the voice switches to *shout*: flatter spectral tilt, F1 +15%.
+- Feeling scales the chance of laughter (positive) and of raised or rough voice (negative).
+- **Lombard effect:** speakers get 0.4 dB louder per dB of local crowd level, capped at
+  +8 dB. *Reason:* real crowds escalate this way, which gives the restless-stadium build.
+
+### Space
+
+**D13. Spatial processing and reverb.**
+- *Distance:* 1/r gain with a 1 m reference and a −60 dB floor. Air absorption is a
+  one-pole low-pass whose cutoff falls with distance (20 kHz at 1 m, about 4 kHz at 100 m).
+- *Stereo (default):* equal-power pan plus an ITD of up to 0.6 ms.
+- *Binaural (option, Q3):* a Brown–Duda spherical-head model (ITD plus a head-shadow
+  shelf), in the worklet for each near voice and cluster. Native HRTF `PannerNode`s are
+  not used, because a single worklet cannot feed one per voice, and an HRTF dataset would
+  break the "no bundled data" rule.
+- *Reverb:* the IR is generated from seeded noise with a decay set per band, plus early
+  reflections from a simple shoebox image-source model. It runs in a native
+  `ConvolverNode`.
+
+| Room | RT60 | Character |
+|---|---|---|
+| Café | 0.6 s | |
+| Restaurant | 0.8 s | |
+| Hall | 1.8 s | |
+| Station | 3.0 s | |
+| Stadium bowl | 2.5 s | 150–300 ms slap echo |
+| Street | 0.4 s | Discrete façade reflections |
+
+The send to reverb is constant while the direct sound falls as 1/r, so the
+direct-to-reverberant balance follows distance naturally. *Reason:* the convolver is cheap,
+native, works offline and stays deterministic.
+
+### Mood and events
+
+**D14. Mood field.**
+- **State per agent:** energy *e* ∈ [0,1], feeling *f* ∈ [−1,1], attention *a* ∈ [0,1].
+- **Update (20 Hz):**
+  - *Relaxation:* each agent moves toward the scene baseline with τ = 20 s (setting
+    5–120 s). Attention decays with τ = 8 s.
+  - *Contagion:* each agent moves toward the average of its neighbours within 6 m (found
+    through a uniform 4 m grid) at a coupling rate of 0.3/s. In a dense crowd this spreads
+    at roughly 1–2 m/s.
+- **Event wavefront:** the front reaches radius r(t) = v·t. An agent at distance d is hit
+  at d/v, plus a reaction delay drawn from a lognormal with median 300 ms. It receives an
+  impulse scaled by 1/(1 + d/d₀).
+- **Defaults per event:**
+
+| Event | v (m/s) | d₀ (m) | Spreads | Reaction script |
+|---|---|---|---|---|
+| Goal | 30 | 60 | e+, f+ | Cheer builds, then claps and chants |
+| Joke | 4 | 5 | f+, a+ | Laughter, radius limited to about 12 m |
+| Crash | 20 | 30 | e+, f− | Gasp, raised voices, chatter |
+| Danger | 8 | 25 | e++, f−− | Screams near, then flee (speed ×3) and calls |
+| Hush | 3 | 15 | a+, e− | Talk probability → 0, resumes as attention decays |
+
+- *Reason:* two mechanisms. The deterministic front gives the wave the user can see and
+  control. Contagion gives momentum and natural fading. The user can set the speed per
+  event (1–60 m/s).
+
+**D15. Turn-taking.**
+- **Floor:** one floor holder per group. Turn length is lognormal (median 2.5 s), and
+  talkativeness weights who takes the next turn.
+- **Transitions:** gaps median 200 ms. 25% of transitions overlap by up to 500 ms, and 5%
+  are interruptions where the holder stops within 300 ms.
+- **Listeners:** backchannels at about 0.1 per second per listener. Laughs at a rate scaled
+  by mood.
+- **Agents outside groups:** about 15% walk alone, and "callers" (vendors, waiters) make
+  periodic calls of 1–2 s at +6 dB.
+
+**D16. Reactions** each have a dedicated model, triggered as events:
+- *Laughter:* voiced "ha" bursts at 4–6 Hz with falling F0 and breathy onsets.
+- *Cheer:* a sustained open vowel with F0 rising and vibrato.
+- *Gasp:* an inhaled noise burst through a vowel configuration, 300 ms.
+- *Scream:* high F0 (400–900 Hz), roughness via subharmonic modulation, high level.
+
+### Output
+
+**D17. Loop seam: circular folding, not crossfade.** For a loop of length L:
+1. Warm up the simulation silently (30 s simulated, no audio) so that conversations are
+   already flowing.
+2. Emit events only with start times in [0, L).
+3. Render [0, L + T] offline, where T = tail (longest event plus 1.5 × RT60, about 6 s).
+4. Fold per stem: `out[i] = y[i] + y[i+L]` for i < T.
+
+All sound is discrete events with finite tails (D11), so the folded result is periodic by
+construction and density is constant across the seam. The reverb tail folds too. Loops
+carry no events. A render with events is a "take" and is not folded.
+*Reason:* a crossfade of two different stretches of speech audibly doubles voices for the
+fade length. Folding has no fade and no dip.
+
+**D18. Determinism.**
+- **PRNG:** sfc32, seeded through splitmix32.
+- **Separate streams:** each subsystem and each agent gets its own stream, derived from
+  `hash(sceneSeed, subsystem, agentId)`, so that one edit does not reshuffle everything.
+- **Guarantee:** the same seed, scene and timeline give a bit-identical offline render in
+  the same browser build. Different engines differ in `Math.sin` and `Math.exp`, so there
+  is no cross-browser guarantee.
+- **Live takes:** events the user drops during live play are recorded onto the timeline,
+  so the take can be re-rendered offline exactly.
+
+**D19. Stems by distance band, not by LOD tier.**
+
+| Stem | Distance band | Café defaults | Stadium defaults |
+|---|---|---|---|
+| Near | < R₁ | R₁ = 4 m | R₁ = 8 m |
+| Mid | R₁–R₂ | R₂ = 12 m | R₂ = 40 m |
+| Far | > R₂ | | |
+
+- Each agent's voice, footsteps and props go to the stem for its distance, with a 1 m
+  crossfade at band edges. Stems include their own reverb return.
+- Sum of stems = mix. Reaction one-shots are a separate export.
+- *Reason:* editors think in distance. LOD is an internal CPU decision that can overflow
+  (more than 24 agents inside R₁).
+
+**D20. Export.**
+- **Files:** WAV, 24-bit PCM, 48 kHz stereo. Option: 32-bit float.
+- **Loops:** default length 120 s, range 10–600 s. Exports near, mid and far stems plus
+  the mix.
+- **Normalisation:** one optional gain applied jointly to all stems, which keeps their sum
+  intact. No limiter.
+- **Bundling:** multiple files go into a store-only ZIP built by a small inline writer
+  (CRC32, no library).
+- **Names:** `{preset}_s{seed}_{len}s_{stem}.wav`.
+- **Reaction one-shots:** each reaction type × N variations (default 5), rendered at a
+  chosen distance with trimmed silence.
+- **Scene file:** saved and loaded as JSON (seed, zones, settings, timeline), and
+  autosaved to `localStorage`.
+
+**D21. Non-speech sounds.**
+- *Footsteps:* a simple Footfall-style model. Heel and toe impulses go through
+  surface-dependent filtered noise plus a low thump, with cadence from walking speed.
+- *Cloth:* band-passed noise modulated by step phase.
+- *Café props:* cups and cutlery use modal synthesis (3–6 inharmonic modes). Chairs use a
+  stick-slip scrape.
+- *Stadium props:* claps (2–3 ms band-passed bursts), stomps and horns (sawtooth with a
+  pitch bend).
+- Each preset sets prop densities.
+
+**D22. Map model.**
+- Coordinates are in metres. Scene size comes from the preset (café 16×10 m, stadium
+  220×160 m).
+- Zones are painted with a brush onto a 1 m grid. Each zone has a type (table, aisle,
+  stand, pavement, path) and a density.
+- Groups seat around table cells. Walkers path between zones (straight lines with
+  avoidance of other agents, no navmesh).
+- Drawn with 2D canvas, interpolated between the 30 Hz snapshots.
+
+**D23. Built-in self-test at `#selftest`.** It runs the machine-checkable acceptance
+criteria (blocklist, determinism, render speed, seam, stem-sum null) in the page and
+prints pass/fail. *Reason:* the builder and reviewer can verify with headless
+Playwright/Chromium. The criteria that need listening stay with the user (§4 note).
+
+---
+
+## 4. Milestones and acceptance criteria
+
+**Who checks what.** Criteria marked [M] are machine-checkable through `#selftest` or a
+Playwright script. The builder must show them passing. Criteria marked [L] need human ears
+and are run by the user, ideally with 2 more listeners, on headphones, using the procedure
+given. An AI builder cannot sign off [L] criteria.
+
+**Baseline machine** (until Q8 answers it): 2020-era laptop, 4-core Intel i5 (10th gen) or
+Apple M1, latest Chrome. "Real time" means: [M] an offline render runs at ≥ 2× real time on
+the baseline, and [L] 60 s of live play with no audible dropouts. Chrome's
+`AudioContext.renderCapacity` is logged where available.
+
+### M1 — Voice
+Deliverable: one formant voice (D10) speaking the language (D6–D9) with melody. A "Voice
+Lab" panel holds the trait sliders, a flavour picker, a seed, and play / play-as-question.
+
+- [M] 100,000 generated syllables in each of the 4 flavours contain 0 Tier-A matches and
+  0 Tier-B matches in any 2–3-syllable window.
+- [M] The same seed renders bit-identical audio twice (sample-by-sample equality).
+- [M] The phrase F0 contour shows declination (last stressed syllable ≥ 8% below the first)
+  and questions end ≥ 15% above the preceding syllable.
+- [M] The output has no NaN, no samples with |x| > 1, and no DC above −50 dBFS.
+- [L] **Unintelligibility test.**
+  1. Render 20 clips of 4 s each (5 seeds × 4 flavours, varied registers) in random order.
+  2. Each listener hears each clip twice and writes down any word they think they heard.
+  3. **Pass:** no word is reported by 2 or more listeners on the same clip, and each
+     listener reports at most 2 words in the whole set.
+  4. Every reported word is added to the blocklist, and the test is rerun on new seeds.
+- [L] **Speech-likeness.** The same listeners rate each clip from 1 ("machine noise") to 5
+  ("a person talking in a language I don't know"). **Pass:** mean ≥ 3.5, and no flavour's
+  mean below 3.0.
+
+### M2 — Groups
+Deliverable: turn-taking (D15), about 20 placed agents, room reverb (D13), basic map
+showing listener, agents and zones, and scene save/load.
+
+- [M] In a 4-agent table over 120 s, the statistics fall in these ranges:
+
+  | Statistic | Range |
+  |---|---|
+  | Floor time with exactly one speaker | 55–80% |
+  | Overlap | 5–20% |
+  | Silence | 10–30% |
+  | Median gap between turns | 100–350 ms |
+  | Each speaker's share of talk | 10–45% |
+
+- [M] 20 agents with 24 near voices render offline at ≥ 4× real time on the baseline.
+- [M] Each of the 5 rooms produces an IR whose measured RT60 is within ±15% of its target.
+- [L] **Conversation test.**
+  1. Two 30 s clips of a 4-agent table heard from 6 m in the café: A uses turn-taking, B
+     uses the same voices talking independently ("monologues").
+  2. Blind, random order. Listeners choose which sounds like a real conversation.
+  3. **Pass:** ≥ 2 of 3 listeners choose A, and A's mean naturalness is ≥ 3.5 / 5.
+
+### M3 — Scale
+Deliverable: LOD (D11) with clusters and the babble bed, 500+ agents, stadium preset, LOD
+rings on the map.
+
+- [M] The 500-agent stadium renders offline at ≥ 2× real time on the baseline, and the
+  1,000-agent stadium renders at ≥ 1×.
+- [M] The map runs at ≥ 30 fps (target 60) at 1280×800 with 500 agents during audio play.
+- [M] An agent scripted to walk from 60 m to 1 m: its level through every tier change
+  stays within ±1.5 dB of the reference 1/r curve, and no sample-to-sample step exceeds
+  the 99.9th percentile of the steady-state signal.
+- [M] The allocation check reports no `new`, array literals or closures inside
+  `process()` (code review plus a heap snapshot showing a flat heap across 60 s).
+- [L] 60 s of live stadium play on the baseline has no audible dropouts. The far bed
+  reads as a crowd, not as noise: ≥ 2 of 3 listeners say "crowd" in a forced choice of
+  crowd / rain / wind / noise.
+
+### M4 — Mood
+Deliverable: mood field (D14), all 5 events, reactions (D16), event timeline with record,
+mood colours on the map.
+
+- [M] **Sweep.**
+  1. Drop a Goal event in the north stand of the 500-agent stadium.
+  2. Measure the onset in each of 8 sectors, defined as when the sector's level rises
+     6 dB above its pre-event level.
+  3. Onsets must occur in order of distance from the event. Each sector's onset must fall
+     within ±20% of d/v, plus a 0.5 s allowance.
+  4. The total level must rise ≥ 12 dB within 8 s, then return within 3 dB of baseline
+     within 3τ.
+- [M] Hush in the restaurant: speech activity within 5 m of the event drops ≥ 80% before
+  it drops at 15 m. Activity recovers after attention decays.
+- [M] The same seed and timeline give a bit-identical render, both when events are placed
+  live and when they are placed on the timeline.
+- [L] **Reaction identification.**
+  1. 20 clips (laugh, cheer, gasp, scream, 5 variations each) in random order.
+  2. Forced choice from laugh / cheer / gasp / scream / other.
+  3. **Pass:** ≥ 80% correct per type across listeners. Mean "convincing" rating
+     ≥ 3 / 5 at 5 m or more. Close range is expected to be weaker (risk R4).
+- [L] Stadium Goal: ≥ 2 of 3 listeners describe the result unprompted as starting on one
+  side and moving round.
+
+### M5 — Ship
+Deliverable: footsteps, cloth and props (D21); distance stems (D19); loop export and
+one-shot export (D17, D20); all 7 presets (café, restaurant, market, train station,
+stadium, nightclub queue, street); the full UI (§5).
+
+- [M] A 2-minute café loop exports near, mid and far stems plus the mix. Each file is
+  exactly 5,760,000 frames, 24-bit, 48 kHz, and opens in a WAV reader.
+- [M] Summing the three stems and subtracting the mix leaves a residual ≤ −80 dBFS peak
+  (24-bit quantisation level).
+- [M] **Seam.**
+  1. Play the loop twice end to end.
+  2. The sample step across the wrap must be ≤ the 99.9th percentile of steps within the
+     file.
+  3. The 50 ms RMS level across the seam must stay within the 5th–95th percentile of the
+     file's 50 ms RMS.
+- [M] Each of the 7 presets loads and plays 30 s without errors. Each one's offline speed
+  meets the M3 bar.
+- [L] **Seam test.**
+  1. Play the café loop 4 times in a row (8 min).
+  2. Listeners press a key whenever they hear a jump.
+  3. **Pass:** presses within ±1 s of the seam are no more frequent than presses elsewhere
+     (chance level), for every listener.
+- [L] Under a dialogue test clip (the user's own recording), at −18 dB below the dialogue,
+  no listener reports a word from the walla.
+
+### M6 — Samples
+Deliverable: load the user's walla (WAV, MP3, FLAC via `decodeAudioData`). The file is cut
+into syllable segments at onset and energy minima (80–400 ms each) and analysed for F0,
+loudness and centroid. Agents then pick segments that match their register and mood,
+pitch-shifted by resampling within ±3 semitones, and play them through the same
+conversations, LOD, space and stems.
+
+- [M] A 60 s recording gives ≥ 150 segments. No segment is shorter than 80 ms or longer
+  than 400 ms. Every segment has 5 ms fades.
+- [M] With sample mode on, a Goal event raises the mean level of chosen segments by ≥ 6 dB
+  and their mean F0 by ≥ 2 semitones in the affected area, compared with before the event.
+- [M] Determinism holds as in D18, given the same file.
+- [L] The 4-agent table in sample mode is rated more natural than the synthesised version
+  by ≥ 2 of 3 listeners. Reactions (synthesised or from segments) still fire on events.
+
+---
+
+## 5. Interface layout
+
+The layout follows the brief and CLAUDE.md visual rules: dark studio palette, 13 px
+system font, no page scroll at 1280×800.
+
+```
+┌──────────┬──────────────────────────────────────┬────────────┐
+│ LEFT     │ MAP (canvas, scales with window)     │ RIGHT      │
+│ 220 px   │ agents = dots, mood colour, glow     │ 280 px     │
+│          │ when speaking; listener icon; LOD    │            │
+│ Tools    │ rings; expanding event wavefronts;   │ Crowd      │
+│ Presets  │ zones as tinted cells; zoom/pan      │ Inspector  │
+├──────────┴──────────────────────────────────────┴────────────┤
+│ BOTTOM 160 px: timeline · stem meters · loop · export · play  │
+└───────────────────────────────────────────────────────────────┘
+```
+
+- **Left**
+  - *Tools:* select, paint zone (with zone type and density), erase, place listener, and
+    drop event (5 types, each with speed and strength).
+  - *Presets:* list of the 7 presets, room picker, seed field with a re-roll button.
+- **Right**
+  - *Crowd settings:* agent count or density, language flavour, voice mix (male/female/
+    child register balance), baseline mood (energy and feeling), near voice count, and
+    stereo/binaural switch.
+  - *Inspector:* shows the selected agent's traits, live mood bars, LOD tier and group,
+    with a **Solo** button to hear only that agent or group. Editing a group allows
+    regroup and changing its talkativeness.
+- **Bottom**
+  - *Transport:* play/stop (Space).
+  - *Timeline:* length = render length, draggable event markers, and a record-events
+    toggle.
+  - *Meters:* near, mid and far stem meters (peak and RMS, in dBFS).
+  - *Loop:* loop length.
+  - *Export:* export loop, take and one-shots, format choice, progress bar with an
+    estimated time.
+- **Accessibility:** every control has a label, a tooltip and a visible value, plus focus
+  rings. A CPU or render-capacity readout sits in the corner.
+
+---
+
+## 6. Risks
+
+| # | Risk | Mitigation |
+|---|---|---|
+| R1 | **Formant voices sound robotic up close.** This makes M1's speech-likeness bar the hardest test in the project. | Treat M1 as a go/no-go gate. Use breath, jitter, roughness and an LF-style source if Rosenberg is too buzzy. Keep near voices few and at distance by default. Sample mode (M6) covers close work. |
+| R2 | **Accidental words.** English-like phonemes form English monosyllables constantly. | Use the two-tier phonemic blocklist (D8), colour vowels (y ø) in some flavours, overlap and distance. Grow the list from listening-test reports. |
+| R3 | **CPU.** About 24 near voices plus 32 lanes plus grains plus props, all in JS in one worklet thread. | Measure offline speed from M2 onward. Near voice count is adaptive; drop to 16 if offline speed falls under 2×. Precompute tables. |
+| R4 | **Uncanny laughter and screams.** | Use dedicated models (D16), tuned at distance first. Add sample-mode fallback. Keep identification and convincing scores in M4. |
+| R5 | **The worklet is one thread.** Simulation spikes (contagion or replanning for 1,000 agents) cause dropouts. | Spread the mood update across ticks (D3). Use the uniform grid. Cap pathing work per tick. |
+| R6 | **`file://` quirks.** Blob-URL `addModule`, autoplay and download behaviour differ by browser. | Make Chrome primary (Q2). A test page checks worklet load. Show a clear message if AudioWorklet is missing. |
+| R7 | **Walla masks dialogue** even when unintelligible (energy at 1–4 kHz). | Out of scope for v1 beyond levels and the Murmur flavour. Could add an optional "dialogue-safe" presence dip later (Q11). |
+| R8 | **Sample mode reintroduces real words.** Recorded walla is real language, and re-sequenced syllables can still form words. | Shuffle segments across speakers, never play 2 adjacent source segments in order, and warn the user. |
+| R9 | **The builder cannot hear.** [L] criteria depend on the user's time and ears. | Keep [L] tests short (under 10 min each). [M] proxies catch regressions between listening sessions. |
+| R10 | **Size of a single file.** DSP, UI and data (blocklist about 15 KB) in one file may pass 5,000 lines. | Keep strict section boundaries (CLAUDE.md) so the file can be split later with approval. |
+
+---
+
+## 7. Open questions for the user (ranked)
+
+1. **Scope of first delivery.** Build M1 only and stop for your listening test (the go/no-go
+   on voice quality)? Or M1–M2? Or all six milestones? *Recommendation: M1 alone, then
+   M2–M3, because everything depends on the voice passing.*
+2. **Target browsers.** Chrome/Edge only? Or must Firefox and Safari also pass the
+   acceptance criteria? Safari adds the most risk with `file://` and AudioWorklet.
+3. **Binaural in v1?** It is an option based on a spherical-head model, not a measured HRTF
+   (D13). Or ship stereo only and add binaural later?
+4. **Export format and loop length.** Are 24-bit / 48 kHz WAV and a 120 s default loop
+   right? Do you need 44.1 or 96 kHz, BWF metadata, or a mono-compatible fold-down?
+5. **Is sample mode (M6) in scope for v1?** Or is it a later add-on?
+6. **Who runs the listening tests?** Can you and two other people do about 10 minutes per
+   milestone? Is the procedure in §4 acceptable as the pass bar for "unintelligible" and
+   "natural"?
+7. **Blocklist languages.** English only? Or also the languages your productions mix
+   dialogue in (e.g. French, German, Spanish)? Each language adds about 1,500 entries and
+   a transcription effort.
+8. **What is "a laptop"?** Confirm the baseline machine (§4 proposes an i5 10th gen or M1 with
+   the latest Chrome) and whether 500 or 1,000 agents is the real-time target.
+9. **POV Box.** What is it, and does Crowd Engine need any hook for it now (for example a
+   "tune-out" listener focus control)? Or is it purely a later stretch item?
+10. **Stem bands.** Are near / mid / far split by distance (D19, preset defaults 4 / 12 m
+    café) the stems you want? Or do you want stems by tier, or by category (voices / props
+    / reactions)?
+11. **Dialogue-safe EQ.** Should v1 include an optional presence dip (about 2.5 kHz,
+    0 to −6 dB) on the walla so it sits under dialogue? Or is level alone enough?
+12. **Loops with events.** Must a loop ever contain events, for example a stadium bed with
+    periodic cheers? D17 assumes loops are event-free beds and that event renders are
+    one-off takes.
