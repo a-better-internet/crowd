@@ -2147,7 +2147,7 @@ async function selfTest() {
     add('M3 · a talker walking 60 m → 1 m keeps the 1/r level through every tier change (±1.5 dB)', r.maxBin <= 1.5 && r.stepsOK === r.n,
       `${r.n} walks (half straight ahead, half from 40° right), each repeating one phrase; left and right channels checked separately. Mean level per tier against the 1/r curve fitted on the near tier: near ${r.tier[0].toFixed(2)}, mid ${r.tier[1].toFixed(2)}, far ${r.tier[2].toFixed(2)} dB; ` +
       `worst 5 m band ${r.maxBin.toFixed(2)} dB. No sample step within 20 ms of a tier change above the 99.9th percentile of the utterances on either side: ${r.stepsOK}/${r.n}. ` +
-      `Single far-bed phrases scatter by up to ±${r.single.toFixed(1)} dB (about 1 dB rms: the bed estimates each phrase's level from its plan instead of rendering it), comparable to the 1.2 dB rms spread between one voice's own phrases. The spec's single-walk ±1.5 dB is met on average, not phrase by phrase (see SPEC §9).`);
+      `Single far-bed phrases scatter by up to ±${r.single.toFixed(1)} dB (about 1 dB rms: the bed estimates each phrase's level from its plan instead of rendering it), comparable to the 1.2 dB rms spread between one voice's own phrases. The criterion, as amended in SPEC §9, is the per-tier and per-band mean.`);
     await tick();
   }
   // M3: no allocation in the render path (source scan of every function process() reaches per quantum)

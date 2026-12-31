@@ -385,10 +385,11 @@ rings on the map.
   container; the baseline laptop is unconfirmed.)*
 - [M] ✅ The map runs at ≥ 30 fps (target 60) at 1280×800 with 500 agents during audio play.
   *(60 fps, 0.2 ms per draw; 1,000 agents 0.4 ms. `tools/mapfps.js`.)*
-- [M] ⚠️ An agent scripted to walk from 60 m to 1 m: its level through every tier change
-  stays within ±1.5 dB of the reference 1/r curve, and no sample-to-sample step exceeds
-  the 99.9th percentile of the steady-state signal. *(Met per tier on average; single far-bed
-  phrases scatter up to about ±2.7 dB. See §9: proposed amendment, needs the user's OK.)*
+- [M] ✅ Agents scripted to walk from 60 m to 1 m (16 walks, half from 40° right, each
+  repeating one phrase, left and right channels checked): the mean level per tier, and in
+  every 5 m band, stays within ±1.5 dB of the reference 1/r curve; no sample-to-sample step
+  within 20 ms of a tier change exceeds the 99.9th percentile of the utterances on either
+  side. *(Amended 2026-12-31, accepted by the user; see §9. Worst 5 m band 0.4 dB.)*
 - [M] ✅ The allocation check reports no `new`, array literals or closures inside
   `process()` (code review plus a heap snapshot showing a flat heap across 60 s).
   *(Source scan of 41 functions in `#selftest`; `node --expose-gc tools/heapcheck.js` shows a
@@ -694,12 +695,12 @@ system font, no page scroll at 1280×800.
 - **D22.** Painted zones with type and density are **not built**. The stadium's walk zones are
   rectangles in the scene file (`walkZones`), kept by save/load. See open questions.
 
-### Proposed amendment needing the user's OK (walk criterion)
+### Amendment to the walk criterion (accepted by the user, 2026-12-31)
 The far bed estimates each phrase's level from its plan instead of rendering it. Its error is
 about 0.7–1 dB rms per phrase, against a 1.2 dB rms spread between one real voice's own phrases.
 For a talker repeating one phrase, the far tier can therefore sit up to about ±2.7 dB off the
 1/r curve for that phrase. Averaged per tier over 16 walks (half from 40° right, each channel
-checked) the error is ≤ 0.4 dB in every 5 m band. **Proposal:** the criterion reads "the mean
+checked) the error is ≤ 0.4 dB in every 5 m band. **Accepted:** the criterion now reads "the mean
 level per tier, and in every 5 m band, over 16 scripted walks stays within ±1.5 dB; no step
 within 20 ms of a tier change exceeds the 99.9th percentile of the utterances on either side".
 That is what `#selftest` checks now. The alternative is rendering far talkers, which is what
@@ -716,7 +717,7 @@ LOD exists to avoid.
 | 6 | Far bed hard-cut on scene change; far talkers cut at utterance end | Fixed: 15 ms slew, no reset |
 | 7 | Hysteresis used the given tier, not the distance band | Fixed |
 | – | Step check nearly vacuous (global percentile) | Fixed: local, within 20 ms of each change, vs the utterances on either side |
-| – | Single-walk ±1.5 dB not met | Recorded above: proposed amendment |
+| – | Single-walk ±1.5 dB not met | Criterion amended; the user accepted |
 | – | Laughs and backchannels uncalibrated in the far bed | Fixed: measured factors 0.59 / 1.46 |
 | – | Allocation scan missed reachable functions; `Rng.seed` closure | Fixed: 41 functions scanned; closure removed |
 | – | Heap harness not in the repo; fps not tested | Added `tools/heapcheck.js`, `tools/mapfps.js` |
@@ -732,7 +733,6 @@ LOD exists to avoid.
 ### Still open after M3
 - [L] Listening: the stadium has no audible dropouts in 60 s of live play on the baseline, and
   the far bed reads as "crowd" (pack: `M3_far_bed/`).
-- The walk-criterion amendment above.
 - **D22 painted zones.** Painted zones with type and density are not built. Are rectangle walk
   zones in the scene file enough until M4, or should a zone brush come before M4?
 - Near-voice stealing for dense user scenes.
