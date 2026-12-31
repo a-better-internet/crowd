@@ -32,7 +32,8 @@ nonsense language, hold conversations and react to events in waves. Source brief
   no external network requests, no CDN libraries, no bundled audio — every sound is
   synthesised (sample mode uses only files the user loads).
 - Plain modern JavaScript (ES2020+), no frameworks. Web Audio API; heavy DSP in an
-  `AudioWorklet` created from an inline Blob URL.
+  `AudioWorklet` loaded from the inline engine source (a Blob URL over http(s), a `data:` URL
+  from `file://`, because Chrome will not load a worklet from a `blob:null` URL).
 - Organise the file into clearly commented sections in this order: config/presets,
   language generator, voice synthesis, agents and mood, levels of detail, spatial/reverb,
   non-speech sounds, renderer (map), UI, export. Keep these boundaries clean so the file

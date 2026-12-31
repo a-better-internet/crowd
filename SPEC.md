@@ -1,7 +1,8 @@
 # Crowd Engine — Specification
 
-Status: **DRAFT, awaiting user approval.** Every decision below is **PROPOSED** until the user
-approves it. Source: `docs/Crowd_Engine_Brief.pdf` (Dec 2026). Project rules: `CLAUDE.md`.
+Status: **M1–M2 approved for build (2026-12-31).** The user chose "Build M1 and M2". Decisions
+D1–D16 and D18 apply to M1–M2 as written, with the amendments in §8. Everything for M3–M6
+stays **PROPOSED**. Open questions the user has not answered use the defaults listed in §8. Source: `docs/Crowd_Engine_Brief.pdf` (Dec 2026). Project rules: `CLAUDE.md`.
 
 ---
 
@@ -319,6 +320,9 @@ Playwright/Chromium. The criteria that need listening stay with the user (§4 no
 
 ## 4. Milestones and acceptance criteria
 
+**Status marks (M1–M2):** ✅ passes in `#selftest` (headless Chromium, 2026-12-31) · ⚠️ passes in the build
+environment, needs the baseline machine · ⏳ waiting for the user's listening test.
+
 **Who checks what.** Criteria marked [M] are machine-checkable through `#selftest` or a
 Playwright script. The builder must show them passing. Criteria marked [L] need human ears
 and are run by the user, ideally with 2 more listeners, on headphones, using the procedure
@@ -333,19 +337,19 @@ the baseline, and [L] 60 s of live play with no audible dropouts. Chrome's
 Deliverable: one formant voice (D10) speaking the language (D6–D9) with melody. A "Voice
 Lab" panel holds the trait sliders, a flavour picker, a seed, and play / play-as-question.
 
-- [M] 100,000 generated syllables in each of the 4 flavours contain 0 Tier-A matches and
-  0 Tier-B matches in any 2–3-syllable window.
-- [M] The same seed renders bit-identical audio twice (sample-by-sample equality).
-- [M] The phrase F0 contour shows declination (last stressed syllable ≥ 8% below the first)
+- [M] ✅ 100,000 generated syllables in each of the 4 flavours contain 0 Tier-A matches and
+  0 Tier-B matches in any 2–3-syllable window. *(Checked by an independent string checker; see §8.)*
+- [M] ✅ The same seed renders bit-identical audio twice (sample-by-sample equality).
+- [M] ✅ The phrase F0 contour shows declination (last stressed syllable ≥ 8% below the first)
   and questions end ≥ 15% above the preceding syllable.
-- [M] The output has no NaN, no samples with |x| > 1, and no DC above −50 dBFS.
-- [L] **Unintelligibility test.**
+- [M] ✅ The output has no NaN, no samples with |x| > 1, and no DC above −50 dBFS.
+- [L] ⏳ **Unintelligibility test.** *(Clips: Voice Lab → Listening test pack.)*
   1. Render 20 clips of 4 s each (5 seeds × 4 flavours, varied registers) in random order.
   2. Each listener hears each clip twice and writes down any word they think they heard.
   3. **Pass:** no word is reported by 2 or more listeners on the same clip, and each
      listener reports at most 2 words in the whole set.
   4. Every reported word is added to the blocklist, and the test is rerun on new seeds.
-- [L] **Speech-likeness.** The same listeners rate each clip from 1 ("machine noise") to 5
+- [L] ⏳ **Speech-likeness.** The same listeners rate each clip from 1 ("machine noise") to 5
   ("a person talking in a language I don't know"). **Pass:** mean ≥ 3.5, and no flavour's
   mean below 3.0.
 
@@ -353,7 +357,7 @@ Lab" panel holds the trait sliders, a flavour picker, a seed, and play / play-as
 Deliverable: turn-taking (D15), about 20 placed agents, room reverb (D13), basic map
 showing listener, agents and zones, and scene save/load.
 
-- [M] In a 4-agent table over 120 s, the statistics fall in these ranges:
+- [M] ✅ In a 4-agent table over 120 s, the statistics fall in these ranges:
 
   | Statistic | Range |
   |---|---|
@@ -363,9 +367,10 @@ showing listener, agents and zones, and scene save/load.
   | Median gap between turns | 100–350 ms |
   | Each speaker's share of talk | 10–45% |
 
-- [M] 20 agents with 24 near voices render offline at ≥ 4× real time on the baseline.
-- [M] Each of the 5 rooms produces an IR whose measured RT60 is within ±15% of its target.
-- [L] **Conversation test.**
+- [M] ⚠️ 20 agents with 24 near voices render offline at ≥ 4× real time on the baseline. *(19× in the
+  build container's headless Chromium; not yet measured on the baseline laptop.)*
+- [M] ✅ Each of the 5 rooms produces an IR whose measured RT60 is within ±15% of its target.
+- [L] ⏳ **Conversation test.** *(Clips X/Y in the listening test pack.)*
   1. Two 30 s clips of a 4-agent table heard from 6 m in the café: A uses turn-taking, B
      uses the same voices talking independently ("monologues").
   2. Blind, random order. Listeners choose which sounds like a real conversation.
@@ -541,3 +546,78 @@ system font, no page scroll at 1280×800.
 12. **Loops with events.** Must a loop ever contain events, for example a stadium bed with
     periodic cheers? D17 assumes loops are event-free beds and that event renders are
     one-off takes.
+
+---
+
+## 8. M1–M2 build record (2026-12-31)
+
+### Defaults used for questions the user has not answered
+| Q | Default used for M1–M2 |
+|---|---|
+| Q2 browsers | Chrome/Edge primary; tested in headless Chromium only. |
+| Q3 binaural | Not built. Stereo only. |
+| Q4 export | 24-bit / 48 kHz stereo WAV takes (loops are M5). |
+| Q6 listening tests | The app builds the test pack; the user runs it. |
+| Q7 blocklist | English only. |
+| Q8 baseline | Unconfirmed; speed measured in the build container. |
+| Critic's "preview may differ from export" | Preview and export use the same engine. No adaptive voice count. |
+
+### Amendments to the decisions, with reasons
+- **D1, file:// loading.** Chrome refuses to load a worklet from a `blob:null` URL, which is what a page opened from `file://` gets. The worklet loads from a `data:` URL on `file://` and from a Blob URL over http(s). The engine source sits in one `<script type="text/plain">` block, which the worklet, the main thread (self-test, planning) and Node dev tests all run.
+- **D1/D3, ticks and snapshots.** The simulation ticks every quantum (128 samples), not every 4. That is cheap at M2 scale; revisit in M3. Snapshots carry time, speaking count and a level per agent, posted (copied) about 31 times a second. The posting allocates; accepted, as the critic noted.
+- **D4, outputs.** The worklet has a dry stereo output and a mono reverb send into a native `ConvolverNode` (normalize = false). The send is constant (1/rc, where rc is the room's critical distance), so the direct-to-reverberant balance follows distance. Near/mid/far outputs come with distance stems in M5. The preview soft clipper has unity gain below −2 dBFS, so preview level matches export.
+- **D6/D7.** Colour vowels (y ø) and the Custom flavour panel are deferred (critic: overreach). A bare-vowel syllable is only allowed at phrase start or after a coda, which avoids "ri.i" hiatus.
+- **D8, blocklist.**
+  - Size: 146 Tier A and 310 Tier B entries, plus variants (/@r/ → /@/, dropped final glide on 2+ syllable words, every one-phoneme change of 9 swear words), which gives 800 class keys. That is short of the ~1,800 target. The critic advised starting smaller and growing the list from listening reports.
+  - Matching is on equivalence classes: voicing pairs and neighbouring vowels collapse.
+  - Window rules:
+    - Windows start at a syllable start; they may start at a vowel only if they hold 2+ vowels.
+    - Windows run on into the next syllable's onset only if they hold 2+ vowels, or if that onset is a glide (j/w, how "hi" and "now" form).
+    - Without these limits, about 60% of syllables were re-rolled and the inventory collapsed. Now 22–26% are re-rolled (40% in Clipped).
+  - If 8 tries and 5 fallback syllables all fail, the phrase ends early, so there is never a match.
+  - The [M] check rebuilds the word set and windows from plain strings, independent of the generator. A held-out list of 45 words the filter does not know is reported (about 2.7 per 1,000 syllables) as a measure, not a pass/fail.
+- **D9, prosody.** Declination is 16% (12% left the "≥ 8% drop" check marginal on short phrases). Questions suspend declination: the final vowel rises to 1.36× the higher of its own and the previous syllable's pitch. Pitch glides with a 30 ms time constant.
+- **D10, voice.**
+  - Added fixed upper resonances F5–F9 (4.4–8.8 kHz, wide) and a +12 dB high shelf at 1.5 kHz on the voiced path. Measured long-term spectrum before the fix: −26 dB at 2 kHz and −42 dB at 4 kHz relative to peak (real speech is about −13 and −20). After: −17 and −32. A cascade cut off at F4 has no high end: this is Klatt's higher-pole correction.
+  - The nasal pole/zero pair is approximated by wider F1/F2 bandwidths (critic: overreach).
+  - Gain: about −6 dBFS peak at 1 m, so a café take peaks at about −6 dBFS with no limiter.
+- **D13, reverb.**
+  - The IR is seeded noise in 3 bands with band-specific decay, plus approximate early reflections (not a full image-source model), a stadium slap and street façade echoes.
+  - RT60 is measured as Schroeder T20 on the 1 kHz octave band (critic's request). All 6 rooms are within ±6%.
+  - Binaural is not built (Q3).
+- **D15, turn-taking.**
+  - The next speaker is weighted by talkativeness ÷ (0.4 + 3 × their share of the talk so far), which keeps every share inside 10–45% (45 of 45 seeds pass).
+  - Interruptions can land during the holder's final phrase too; they come out at 5.2% of turns.
+  - Laughs at turn ends come from someone other than the next speaker (in a pair, the one who just spoke).
+  - Walkers and callers are deferred to M3/M5 (they need movement and LOD).
+  - "Monologue" mode (the M2 control clip) gives each talker turn-like runs of phrases at about the same duty cycle, ignoring the others. It has about 75% talk vs 87% for conversation, and 35% vs 11% overlap.
+- **D11, voices (M1–M2 interim).** First come, first served up to the near-voice count. An agent speaking without a voice shows a dim glow. While a solo is on, muted agents take no voice. Distance-priority allocation comes with LOD in M3.
+- **D18, determinism.** Voice noise seeds come from (scene seed, agent id, that agent's utterance count), so adding an agent does not change other agents' noise. A crowd-with-reverb render is checked bit-identical, as well as a lab voice.
+- **D22, map.** M2 has tables (group zones), agents and the listener, with select/drag, add table, delete table and place listener. Painted zones with type and density come in M3, when walkers need them.
+- **Scenes.** JSON files and the autosave are rebuilt by a validator: known keys only, numbers clamped, unknown rooms and flavours replaced. A bad file cannot break drawing or inject markup.
+
+### Reviewer findings (reviewer agent, after the build) and what happened
+| # | Finding | Outcome |
+|---|---|---|
+| 1 | Preview 4 dB hotter than export (soft clipper gain) | Fixed: unity-gain knee |
+| 2 | Deleting a soloed table silenced the scene | Fixed |
+| 3 | Malformed scene file could break the app; innerHTML injection | Fixed: validator |
+| 4 | Interruptions dropped during final phrases | Fixed (5.2% of turns) |
+| 5 | Laugh assigned to the next speaker | Fixed |
+| 6 | Array literal and closure in the render path | Fixed |
+| 7 | Voice-less speakers glow; solo could be starved | Dim glow; solo priority. Distance priority in M3 |
+| 8 | Voice Lab Stop started the crowd | Fixed: Stop stops audio |
+| 9 | Space ignored on sliders; key repeat | Fixed |
+| 10 | Double AudioContext; silent load failure | Fixed |
+| 11 | Scene edits hard-cut voices (clicks) | Fixed: 30 ms fade in place |
+| 12 | Tables and drags could leave the room | Fixed: clamped |
+| 13 | Export clipped silently above 0 dBFS | Peak reported; warning if clipped |
+| – | Global utterance counter in noise seeds | Fixed (D18) |
+| – | Determinism only tested on a dry voice | Crowd-with-reverb check added |
+| – | Alternative: a look-ahead "conversation score" feeding the voices | Not adopted for M2. Worth revisiting in M3/M4: it would give distance-aware voice priority, loop folding (M5) and cheaper edits |
+
+### Still open
+- All [L] criteria wait for the user's listening tests (pack: Voice Lab → Listening test pack).
+- Speed on the baseline laptop: run `crowd-engine.html#selftest` there.
+- Firefox and Safari are untested.
+- Blocklist growth: words reported in listening tests go into Tier A/B.

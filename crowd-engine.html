@@ -1,0 +1,1768 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crowd Engine</title>
+<style>
+:root{
+  --bg:#121a16; --panel:#1a241f; --panel2:#151e1a; --border:#2a3830; --text:#e6ece8; --muted:#8a9a90;
+  --accent:#4fa36b; --accent2:#3d8456; --neg:#e0603c; --neu:#c8c8b4; --pos:#5cc07a;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+  font:13px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+#app{display:grid;height:100vh;grid-template-columns:220px 1fr 280px;grid-template-rows:34px 1fr 128px;
+  grid-template-areas:"top top top" "left map right" "bottom bottom bottom"}
+header{grid-area:top;display:flex;align-items:center;gap:12px;padding:0 12px;border-bottom:1px solid var(--border);background:var(--panel2)}
+header h1{font-size:14px;margin:0;font-weight:650;letter-spacing:.02em}
+header .tag{color:var(--accent);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em}
+header .status{margin-left:auto;color:var(--muted);font-size:12px}
+aside,footer{background:var(--panel);overflow:auto}
+#left{grid-area:left;border-right:1px solid var(--border)}
+#right{grid-area:right;border-left:1px solid var(--border);display:flex;flex-direction:column}
+#mapwrap{grid-area:map;position:relative;min-width:0;min-height:0}
+#map{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#maphint{position:absolute;left:10px;bottom:8px;color:var(--muted);font-size:12px;pointer-events:none}
+footer{grid-area:bottom;border-top:1px solid var(--border);display:flex;gap:0;overflow:hidden}
+section{padding:10px 12px;border-bottom:1px solid var(--border)}
+footer section{border-bottom:none;border-right:1px solid var(--border);display:flex;flex-direction:column;gap:6px}
+h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 8px;font-weight:600}
+label.row{display:grid;grid-template-columns:96px 1fr 44px;align-items:center;gap:6px;margin:5px 0}
+label.row .v{font-family:var(--mono);font-size:12px;text-align:right;color:var(--text)}
+label.row.sel{grid-template-columns:96px 1fr}
+#left label.row.sel{grid-template-columns:42px 1fr}
+#left .inline input[type=number]{width:auto;flex:1}
+input[type=range]{width:100%;accent-color:var(--accent);margin:0}
+select,input[type=number],input[type=text]{background:var(--panel2);color:var(--text);border:1px solid var(--border);
+  border-radius:4px;padding:3px 6px;font:inherit;min-width:0;width:100%}
+input[type=number]{font-family:var(--mono)}
+button{background:#22302a;color:var(--text);border:1px solid var(--border);border-radius:4px;padding:4px 9px;
+  font:inherit;cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--accent2)}
+button.on,button.primary{background:var(--accent2);border-color:var(--accent)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.btns{display:flex;flex-wrap:wrap;gap:5px}
+.tools button{flex:1 1 45%}
+.presets button{width:100%;text-align:left;margin-bottom:4px}
+.tabs{display:flex;border-bottom:1px solid var(--border)}
+.tabs button{flex:1;border:none;border-radius:0;background:transparent;padding:8px;color:var(--muted);border-bottom:2px solid transparent}
+.tabs button.on{color:var(--text);border-bottom-color:var(--accent);background:transparent}
+.tabpane{overflow:auto;flex:1}
+.kv{display:grid;grid-template-columns:96px 1fr;gap:3px 6px;font-size:12px}
+.kv span:nth-child(odd){color:var(--muted)}
+.kv span:nth-child(even){font-family:var(--mono)}
+.muted{color:var(--muted)}
+.small{font-size:11.5px}
+#transport{width:190px}
+#playbtn{font-size:14px;padding:6px 10px}
+#clock{font-family:var(--mono);font-size:18px}
+#meters{width:220px}
+#meter{width:196px;height:40px;background:var(--panel2);border:1px solid var(--border);border-radius:3px}
+#exportsec{flex:1}
+#progress{height:6px;background:var(--panel2);border:1px solid var(--border);border-radius:3px;overflow:hidden}
+#progress div{height:100%;width:0;background:var(--accent)}
+#timelinesec{width:260px}
+.inline{display:flex;gap:6px;align-items:center}
+.inline input[type=number]{width:72px}
+#selftest{position:fixed;inset:40px 60px;background:var(--panel);border:1px solid var(--accent);border-radius:6px;
+  padding:16px 20px;overflow:auto;z-index:10;display:none;box-shadow:0 10px 40px #000a}
+#selftest table{border-collapse:collapse;width:100%;font-size:12px}
+#selftest td,#selftest th{border-bottom:1px solid var(--border);padding:5px 6px;text-align:left;vertical-align:top}
+#selftest .pass{color:var(--pos);font-weight:600}
+#selftest .fail{color:var(--neg);font-weight:600}
+#selftest .info{color:var(--muted);font-weight:600}
+#toast{position:fixed;left:50%;top:44px;transform:translateX(-50%);background:#22302a;border:1px solid var(--accent2);
+  padding:6px 12px;border-radius:4px;display:none;z-index:20}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Crowd Engine</h1><span class="tag">M1 Voice · M2 Groups</span>
+    <span class="status" id="status">Stopped. Press Play or Space to start audio.</span>
+  </header>
+
+  <aside id="left">
+    <section>
+      <h2>Tools</h2>
+      <div class="btns tools" id="tools">
+        <button data-tool="select" class="on" title="Select an agent to inspect it. Drag an agent, a table or the listener to move it.">Select / move</button>
+        <button data-tool="table" title="Click on the map to add a table of agents (size below).">Add table</button>
+        <button data-tool="delete" title="Click a table or one of its agents to remove the whole table.">Delete</button>
+        <button data-tool="listener" title="Click on the map to place the listener.">Listener</button>
+      </div>
+      <label class="row" title="How many agents sit at a new table."><span>Table size</span>
+        <input type="range" id="tablesize" min="2" max="5" step="1" value="4"><span class="v" id="tablesizev">4</span></label>
+    </section>
+    <section>
+      <h2>Scene presets</h2>
+      <div class="presets" id="presets"></div>
+      <label class="row sel" title="Room acoustics: generated reverb for this space."><span>Room</span><select id="room"></select></label>
+      <label class="row sel" title="Scene seed. The same seed and scene always give the same render."><span>Seed</span>
+        <span class="inline"><input type="number" id="seed" min="1" max="999999" step="1"><button id="reroll" title="Pick a new seed and re-roll every agent's voice.">Re-roll</button></span></label>
+    </section>
+    <section>
+      <h2>Scene file</h2>
+      <div class="btns">
+        <button id="savescene" title="Download the scene (seed, tables, agents, settings) as JSON.">Save JSON</button>
+        <button id="loadscene" title="Load a scene JSON file.">Load JSON</button>
+        <input type="file" id="scenefile" accept=".json,application/json" hidden>
+      </div>
+      <p class="muted small">The scene autosaves in this browser.</p>
+    </section>
+  </aside>
+
+  <div id="mapwrap"><canvas id="map" aria-label="Scene map"></canvas><div id="maphint"></div></div>
+
+  <aside id="right">
+    <div class="tabs" role="tablist">
+      <button class="on" data-tab="crowd" role="tab" title="Crowd settings and the agent inspector.">Crowd</button>
+      <button data-tab="lab" role="tab" title="Voice Lab: one voice, close up (M1).">Voice Lab</button>
+    </div>
+    <div class="tabpane" id="tab-crowd">
+      <section>
+        <h2>Crowd settings</h2>
+        <label class="row sel" title="Language flavour: the rhythm and sound set of the nonsense language."><span>Flavour</span><select id="flavour"></select></label>
+        <label class="row sel" title="Conversation: groups take turns. Monologues: the same voices talk independently (for the M2 A/B listening test)."><span>Talk mode</span>
+          <select id="mode"><option value="conversation">Conversation</option><option value="monologue">Monologues</option></select></label>
+        <label class="row" title="Maximum number of full individual voices."><span>Near voices</span>
+          <input type="range" id="nearvoices" min="8" max="32" step="1" value="24"><span class="v" id="nearvoicesv">24</span></label>
+        <label class="row" title="Share of female registers when voices are rolled. Press Re-roll voices to apply."><span>Female share</span>
+          <input type="range" id="female" min="0" max="100" step="5" value="50"><span class="v" id="femalev">50%</span></label>
+        <div class="btns"><button id="rerollvoices" title="Give every agent new voice traits, using the female share above.">Re-roll voices</button></div>
+        <label class="row" title="Master output level (preview and export)."><span>Master</span>
+          <input type="range" id="master" min="-24" max="12" step="1" value="0"><span class="v" id="masterv">0 dB</span></label>
+      </section>
+      <section>
+        <h2>Inspector</h2>
+        <div id="inspector" class="muted">Select an agent on the map.</div>
+      </section>
+    </div>
+    <div class="tabpane" id="tab-lab" hidden>
+      <section>
+        <h2>Voice Lab</h2>
+        <p class="muted small" style="margin-top:0">One voice at 1 m, dry. Playing here replaces the scene until you go back to the Crowd tab.</p>
+        <label class="row" title="Speaking pitch (F0)."><span>Register</span><input type="range" id="lab-f0" min="85" max="260" step="1" value="120"><span class="v" id="lab-f0v"></span></label>
+        <label class="row" title="Vocal tract length factor. Lower values give higher formants (smaller speaker)."><span>Tract length</span><input type="range" id="lab-vtl" min="0.82" max="1.18" step="0.01" value="1.0"><span class="v" id="lab-vtlv"></span></label>
+        <label class="row" title="Pitch range: how much the melody moves."><span>Pitch range</span><input type="range" id="lab-range" min="0.7" max="1.3" step="0.05" value="1"><span class="v" id="lab-rangev"></span></label>
+        <label class="row" title="Breath noise in the voice."><span>Breathiness</span><input type="range" id="lab-breath" min="0" max="1" step="0.05" value="0.25"><span class="v" id="lab-breathv"></span></label>
+        <label class="row" title="Roughness: irregular, creaky voicing."><span>Roughness</span><input type="range" id="lab-rough" min="0" max="1" step="0.05" value="0.15"><span class="v" id="lab-roughv"></span></label>
+        <label class="row" title="Jitter: cycle-to-cycle pitch variation."><span>Jitter</span><input type="range" id="lab-jit" min="0.5" max="1.5" step="0.1" value="0.9"><span class="v" id="lab-jitv"></span></label>
+        <label class="row sel" title="Language flavour for this voice."><span>Flavour</span><select id="lab-flavour"></select></label>
+        <label class="row" title="Syllables in the phrase."><span>Syllables</span><input type="range" id="lab-nsyl" min="3" max="12" step="1" value="8"><span class="v" id="lab-nsylv"></span></label>
+        <label class="row sel" title="Phrase seed. The same seed gives the same phrase."><span>Seed</span>
+          <span class="inline"><input type="number" id="lab-seed" min="1" max="999999" value="1"><button id="lab-reroll" title="New phrase seed.">New</button></span></label>
+        <div class="btns" style="margin-top:8px">
+          <button id="lab-play" class="primary" title="Speak one phrase (statement).">Play phrase</button>
+          <button id="lab-q" title="Speak the same phrase as a question (rising end).">Play question</button>
+          <button id="lab-loop" title="Keep talking: phrases with pauses, about 20% questions.">Talk on</button>
+          <button id="lab-stop" title="Stop the Voice Lab.">Stop</button>
+        </div>
+      </section>
+      <section>
+        <h2>Listening tests</h2>
+        <p class="muted small" style="margin-top:0">Renders the M1 and M2 listening-test clips with an answer key and instructions, as a ZIP.</p>
+        <div class="btns"><button id="lab-clip" title="Download a 4 s WAV of this voice talking.">Download 4 s clip</button>
+        <button id="testpack" title="Render the M1 (20 clips) and M2 (A/B) listening-test pack.">Listening test pack</button></div>
+      </section>
+    </div>
+  </aside>
+
+  <footer>
+    <section id="transport">
+      <h2>Transport</h2>
+      <div class="inline"><button id="playbtn" class="primary" title="Play / stop the scene (Space).">▶ Play</button><span id="clock">0:00.0</span></div>
+      <span class="muted small" id="voicecount">0 voices speaking</span>
+    </section>
+    <section id="meters">
+      <h2>Output meter (dBFS)</h2>
+      <canvas id="meter" width="392" height="80" title="Master peak (bright) and RMS (dim), left and right. Near / mid / far stem meters arrive in M5."></canvas>
+    </section>
+    <section id="timelinesec">
+      <h2>Timeline</h2>
+      <p class="muted small" style="margin:0">Events (goal, joke, crash, danger, hush) and the event timeline arrive in M4. Distance stems and loop export arrive in M5.</p>
+    </section>
+    <section id="exportsec">
+      <h2>Export</h2>
+      <div class="inline">
+        <label class="inline" title="Length of the offline render in seconds."><span>Take length</span><input type="number" id="takelen" min="2" max="600" value="30"><span class="muted">s</span></label>
+        <button id="export" title="Render the scene offline (same seed, same result) and download a 24-bit 48 kHz WAV.">Render take (WAV)</button>
+      </div>
+      <div id="progress"><div></div></div>
+      <span class="muted small" id="exportinfo">Offline render: 24-bit / 48 kHz stereo WAV.</span>
+    </section>
+  </footer>
+</div>
+<div id="selftest"></div>
+<div id="toast"></div>
+
+<!-- ======================================================================
+     ENGINE SOURCE. Plain JS with no DOM. The same text runs in three places:
+     the AudioWorklet (from a Blob URL), the main thread (new Function) for
+     the self-test and planning, and Node for development tests. One copy
+     keeps the worklet, the self-test and the export in step.
+     ====================================================================== -->
+<script type="text/plain" id="engine-src">
+'use strict';
+const CE = {};
+
+/* ===================== 1. CONFIG / PRESETS ===================== */
+CE.SR = 48000;
+CE.MAX_AGENTS = 1000;
+CE.MAX_VOICES = 32;
+CE.MAX_GROUPS = 400;
+CE.CTRL = 16;                  // control-rate subdivision for formant coefficients
+CE.DEBUG = false;
+
+// rc = critical distance (m): where direct and reverberant energy are equal.
+CE.ROOMS = {
+  cafe:       {name:'Café',         rt60:0.6, rc:2.5, dims:[16,10,3.2], predelay:0.004},
+  restaurant: {name:'Restaurant',   rt60:0.8, rc:3.0, dims:[20,14,3.5], predelay:0.006},
+  hall:       {name:'Hall',         rt60:1.8, rc:4.0, dims:[30,20,9],   predelay:0.012},
+  station:    {name:'Station',      rt60:3.0, rc:5.0, dims:[60,30,15],  predelay:0.020},
+  stadium:    {name:'Stadium bowl', rt60:2.5, rc:8.0, dims:[220,160,30],predelay:0.030, slap:[0.18,0.26]},
+  street:     {name:'Street',       rt60:0.4, rc:6.0, dims:[40,12,15],  predelay:0.008, facade:12},
+};
+
+// Table layouts: [x, y, size]. Scenes are built from these plus the seed.
+CE.PRESETS = {
+  cafe: {name:'Café', room:'cafe', w:16, h:10, listener:[8,5.6], flavour:'continental',
+    tables:[[2.6,2.4,4],[7.2,2.2,2],[11.8,2.6,3],[2.8,7.4,3],[13.2,7.3,4],[6.4,8.3,2],[10.0,8.4,2]]},
+  restaurant: {name:'Restaurant', room:'restaurant', w:20, h:14, listener:[10,7.5], flavour:'murmur',
+    tables:[[3,3,4],[9.5,2.8,4],[16.5,3.2,2],[3.4,10.8,5],[10.5,11.2,3],[16.8,10.6,2]]},
+  table4: {name:'One table (M2 test)', room:'cafe', w:16, h:10, listener:[8,8.5], flavour:'continental',
+    tables:[[8,2.5,4]]},
+};
+
+/* ===================== PRNG (seeded, per stream) ===================== */
+function hash3(a, b, c) {
+  let h = 0x811c9dc5 ^ (a | 0);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) ^ (b | 0);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) ^ (c | 0);
+  h = Math.imul(h ^ (h >>> 16), 0x27d4eb2f);
+  return (h ^ (h >>> 15)) >>> 0;
+}
+class Rng {
+  constructor(seed) { this.seed(seed); }
+  seed(s) {
+    let a = s | 0;
+    const sm = () => { a = (a + 0x9e3779b9) | 0; let t = a ^ (a >>> 16); t = Math.imul(t, 0x21f0aaad);
+      t ^= t >>> 15; t = Math.imul(t, 0x735a2d97); return (t ^ (t >>> 15)) >>> 0; };
+    this.a = sm(); this.b = sm(); this.c = sm(); this.d = sm();
+    for (let i = 0; i < 12; i++) this.u32();
+  }
+  u32() { // sfc32
+    let a = this.a, b = this.b, c = this.c, d = this.d;
+    const t = (((a + b) | 0) + d) | 0; d = (d + 1) | 0;
+    a = b ^ (b >>> 9); b = (c + (c << 3)) | 0; c = (c << 21) | (c >>> 11); c = (c + t) | 0;
+    this.a = a; this.b = b; this.c = c; this.d = d; return t >>> 0;
+  }
+  next() { return this.u32() / 4294967296; }
+  range(lo, hi) { return lo + (hi - lo) * this.next(); }
+  int(n) { return Math.floor(this.next() * n); }
+  normal() { const u = 1 - this.next(), v = this.next(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.283185307179586 * v); }
+  lognormal(median, sigma) { return median * Math.exp(sigma * this.normal()); }
+}
+CE.Rng = Rng; CE.hash3 = hash3;
+CE.STREAM = {AGENT:1, GROUP:2, TRAITS:3, IR:4, LAB:5, SHUFFLE:6};
+
+/* ===================== 2. LANGUAGE GENERATOR ===================== */
+// Phoneme alphabet. Vowels 0-7, consonants 8-25.
+CE.PH = 'ieEaOou@ptkbdgmnlrsSfvzhjw';
+const NV = 8;
+const PHI = {}; for (let i = 0; i < CE.PH.length; i++) PHI[CE.PH[i]] = i;
+const isV = (p) => p < NV;
+// Equivalence classes used by the real-word check: voicing pairs and neighbouring
+// vowels collapse, because listeners hear categories, not exact phones.
+const PCLASS = new Uint8Array(26);
+'i:0 e:1 E:1 a:2 @:2 O:3 o:3 u:4 p:5 b:5 t:6 d:6 k:7 g:7 m:8 n:9 l:10 r:11 s:12 z:12 S:13 f:14 v:14 h:15 j:16 w:17'
+  .split(' ').forEach(t => { PCLASS[PHI[t[0]]] = +t.slice(2); });
+const NCLASS = 18, MAXKEY = 12;
+
+// Flavours: phoneme weights, syllable-shape weights, rate, articulation.
+const ONSETS2 = ['pl','pr','bl','br','tr','dr','kl','kr','gl','gr','fl','fr','sp','st','sk','sl','sm','sn','sw','tw','kw'];
+CE.FLAVOURS = {
+  continental: {name:'Continental', rate:5.5, shape:[0.10,0.55,0.30,0.05], vowelLen:1.0, undershoot:0.15, tauV:0.030,
+    v:'i14 e16 E8 a22 O8 o14 u8 @10',
+    c:'p6 t9 k7 b5 d6 g4 m7 n9 l8 r8 s9 S3 f4 v4 z3 h3 j2 w2', coda:'n30 m10 l12 r14 s18 t8 k8'},
+  flowing: {name:'Flowing', rate:5.0, shape:[0.20,0.70,0.10,0.0], vowelLen:1.1, undershoot:0.10, tauV:0.038,
+    v:'i10 e14 E10 a28 O10 o14 u8 @6',
+    c:'p3 t4 k3 b5 d5 g3 m10 n12 l14 r12 s5 S2 f2 v6 z2 h2 j5 w5', coda:'n40 m15 l25 r20'},
+  clipped: {name:'Clipped', rate:6.5, shape:[0.0,0.35,0.55,0.10], vowelLen:0.78, undershoot:0.05, tauV:0.022,
+    v:'i16 e16 E10 a18 O10 o10 u10 @10',
+    c:'p10 t13 k12 b4 d5 g4 m5 n6 l5 r6 s11 S6 f6 v2 z2 h3 j1 w1', coda:'t25 k22 s20 n15 m6 l6 r6'},
+  murmur: {name:'Murmur', rate:4.0, shape:[0.10,0.60,0.30,0.0], vowelLen:1.05, undershoot:0.30, tauV:0.045,
+    v:'i8 e10 E8 a16 O10 o16 u12 @20',
+    c:'p3 t4 k3 b5 d5 g3 m14 n14 l10 r6 s4 S2 f3 v5 z2 h8 j3 w8', coda:'n35 m30 l20 r15'},
+};
+CE.FLAVOUR_KEYS = Object.keys(CE.FLAVOURS);
+function cumTable(spec) {
+  const items = spec.split(' '), sym = new Uint8Array(items.length), cum = new Float64Array(items.length);
+  let tot = 0;
+  items.forEach((it, i) => { sym[i] = PHI[it[0]]; tot += +it.slice(1); cum[i] = tot; });
+  for (let i = 0; i < cum.length; i++) cum[i] /= tot;
+  return {sym, cum};
+}
+function pick(tab, r) { const c = tab.cum; for (let i = 0; i < c.length; i++) if (r < c[i]) return tab.sym[i]; return tab.sym[c.length - 1]; }
+for (const k of CE.FLAVOUR_KEYS) {
+  const f = CE.FLAVOURS[k];
+  f.V = cumTable(f.v); f.C = cumTable(f.c); f.K = cumTable(f.coda);
+  f.shapeCum = new Float64Array(4); let t = 0; for (let i = 0; i < 4; i++) { t += f.shape[i]; f.shapeCum[i] = t; }
+}
+const ONSET2 = ONSETS2.map(s => [PHI[s[0]], PHI[s[1]]]);
+
+/* ---- Real-word blocklist, written in the engine's own phonemes ----
+   Tier A: salient words blocked even as one syllable (yes/no/help/numbers/names/swearing).
+   Tier B: common words of 2+ syllables, checked across 2-4 syllable windows.
+   Entries: i e E a O o u @ | p t k b d g m n l r s S(sh) f v z h j w. "tS" = ch, "dS" = j.
+   Transcription notes: æ→E, ʌ→a, ɪ→i, ʊ→u, θ/ð→t/d, ŋ→n, diphthongs as vowel + j/w. */
+CE.TIER_A = (
+ 'jEs jE no now hej haj stOp hElp fajr faj@ ran go gow wejt luk kam wat wOt waj pliz tEnks tEnk dEd mam mOm ' +
+ 'wan tu tri for fOr fajv siks ejt najn tEn twElv ' +
+ 'tOm dSOn dSEk sEm bEn dEn kejt dSejn pOl mark majk pit bOb tim roz grejs rut mEks liz dSo rej kim bil dSim ' +
+ 'nik rOb stiv frEd tEd nEd dSil mEg pEm bEt dejv wil rOn dOn dSejmz dSOrdS dSos kris lukas mErk ' +
+ 'fak Sit dEm krEp pis kOk dik bitS kant prik twOt Es ' +
+ 'gan bOm kil daj kOp lav sEks gOd krajst fajt Sut drOp muv awt ap dawn rajt lEft bEk naw gud bEd grejt najs ' +
+ 'kul waw stej kloz mEn gaj bOj kid dOg kEt kar bas trejn fud bir wajn sir mEm tSiz kwik slo hOt kold bajt ' +
+ 'jum? hu? wEr hir dEr dSast stil oke'
+).replace(/\S*\?/g, '').trim().split(/\s+/);
+CE.SWEARS = ['fak','Sit','krEp','kOk','dik','bitS','kant','prik','twOt'];
+CE.TIER_B = (
+ 'hElo h@lo sOri sari okej rili mani mejbi bejbi mama papa dEdi mOmi mami wOt@r wOta kOfi vEri priti lit@l ' +
+ 'nEv@r Ev@r ad@r ov@r and@r Eft@r aft@ bifor b@for @bawt @gEn @rawnd bikOz b@kaz bikaz pip@l prOblem namb@r ' +
+ 'minit moment parti siti lEt@r din@r tejb@l tikit hotEl tEksi mjuzik dOkt@r fad@r mad@r brad@r sist@r fEmili ' +
+ 'nobOdi sambOdi EnibOdi EvribOdi t@dej tudej t@mOro jEst@dej t@najt handr@d tawz@nd sEv@n ilEv@n twEnti ' +
+ 't@rti forti fifti siksti sEv@nti ejti najnti t@rtin fortin fiftin sikstin sEv@ntin ejtin najntin ziro ' +
+ 'ana m@ria mEri sEra Ema dejvid pit@r majk@l rOb@rt lisa linda suz@n toni dSOni bObi dSEni lusi Eni dEni ' +
+ 'bili sEli mOli pOli tEdi ejmi kejti Ela lili mia lio Osk@r Oliv@r hEri hEnri dSejk@b dEnj@l tOm@s sajm@n ' +
+ 'lOra hEna nina tina rita sofi lola bEla stEla tSarli dSesika marija marko pablo karlos ' +
+ 'Ekskjuz tEnkju gudbaj wElkam lavli pard@n bjutif@l wand@rf@l hEpi fani bizi lejdi rEdi onli mEni Evri ' +
+ 'bOdi stOri laki hani sani sili mandej tjuzdej wEnzdej t@rzdej frajdej sEt@dej sandej windo jElo fOlo pilo ' +
+ 't@mejto t@mato p@tejto b@nana pitsa pasta sEl@d bat@r Sug@r dOl@r pejp@r piktS@r hari kErf@l lis@n op@n ' +
+ 'bEt@r mEt@r titS@r sam@r wint@r krism@s b@rtdej hOlidej Ofis kOlidS land@n pEris it@li tSajna mEksiko ' +
+ '@mErika Efrika kEn@da tEks@s tokjo b@rlin m@drid ola bonSur tSaw mErsi gratsje danke grasias amigo senjor ' +
+ 'kamOn kamon hElow ajno ajdono dono jEsjEs nono okejokej Ol@rajt Olrajt rEli Ekstra kwajt prObli bEbi ' +
+ 'gonna wOna gOta lEtsgo kamhir sorij poli@s dEndS@r fajr@ hElpmi stOpit lukat wOtsap wats@p hawar ju ' +
+ 'kEnju kudju wudju dontno ajlav lavju misju bjuti dSisas dSizas krajst@ gOdmEn hEven sEksi fani@ ' +
+ 'bivi tivi rEdio fon@ kompjut@r intanEt ajfon Ekspres sup@r m@Sin kar@ kafej kapatSino EsprEso lEte ' +
+ 'mOkka ti@ sEndwitS b@rg@r tSikin fiS Stejk wajno vino birra sErvis plejs plEzant wejt@r wejtris tSEk ' +
+ 'bil@ menju dEz@rt tSoklit kejk ajskrim bisk@t bred@ butEl gl@s kap@ plejt@ najf@ fOrk@ spun@'
+).split(/\s+/).filter(Boolean);
+// Held out of the generator's filter: used only by the self-test, to show the
+// real-word rate is low even for words the filter does not know.
+CE.HELD_OUT = ('kEm@ra lEm@n mEl@n bOt@l rEbit kEr@t pOkit baskit manki t@rki s@lami sin@ma pikanik ' +
+ 'tunajt sOfa sOda kola lama pand@ tajg@r lajon zibra kowala tuba gitar pi@no vajolin kanu kanari ' +
+ 'pElik@n kEktus Soko mango papaja kiwi lima pEru kuba malta nEpal toga sumo judo karate sajk@l').split(' ');
+
+const BLOCK = new Set();
+function phKeyFromStr(w) {
+  let k = 0, n = 0;
+  for (const ch of w) { if (!(ch in PHI)) return -1; k = k * NCLASS + PCLASS[PHI[ch]]; n++; }
+  return n > MAXKEY ? -1 : k;
+}
+function addVariants(w) {
+  const vs = [w];
+  if (w.includes('@r')) vs.push(w.replace(/@r/g, '@'));
+  if (/[aeiouEO@][jw]$/.test(w) && w.replace(/[^ieEaOou@]/g, '').length > 1) vs.push(w.slice(0, -1));
+  for (const v of vs) { const k = phKeyFromStr(v); if (k >= 0) BLOCK.add(k); }
+}
+CE.TIER_A.forEach(addVariants);
+CE.TIER_B.forEach(addVariants);
+// Swear words also block every one-phoneme substitution (in class space).
+for (const w of CE.SWEARS) {
+  const cls = [...w].map(ch => PCLASS[PHI[ch]]);
+  for (let i = 0; i < cls.length; i++) for (let c = 0; c < NCLASS; c++) {
+    if ((c < 5) !== (cls[i] < 5)) continue; // vowel for vowel, consonant for consonant
+    let k = 0; for (let j = 0; j < cls.length; j++) k = k * NCLASS + (j === i ? c : cls[j]);
+    BLOCK.add(k);
+  }
+}
+const HELD = new Set(); CE.HELD_OUT.forEach(w => { const k = phKeyFromStr(w); if (k >= 0) HELD.add(k); });
+CE.BLOCK_SIZE = () => BLOCK.size;
+
+// Phrase buffers (preallocated; the generator never allocates).
+const MAXSYL = 16, MAXPH = MAXSYL * 5;
+class PhraseBuf {
+  constructor() { this.ph = new Uint8Array(MAXPH); this.ss = new Int16Array(MAXSYL); this.sl = new Int16Array(MAXSYL);
+    this.sn = new Int16Array(MAXSYL); this.n = 0; this.np = 0; }
+}
+CE.PhraseBuf = PhraseBuf;
+
+// Window check: does any window ending with syllable k (or with k's onset) form a
+// blocked word? Windows start at a syllable start, or at its vowel (an onset can be
+// heard as the end of the previous word). They end at a syllable end, or run on
+// into the next syllable's onset consonants (resyllabification: "sto.pa" ~ "stop").
+function windowKey(pb, from, to) { let k = 0; if (to - from > MAXKEY) return -1;
+  for (let i = from; i < to; i++) k = k * NCLASS + PCLASS[pb.ph[i]]; return k; }
+function hitsSet(pb, k, set) {
+  const endFull = pb.ss[k] + pb.sl[k], endOn = pb.sn[k]; // whole syllable k, or up to its vowel
+  for (let span = 0; span < 4; span++) {
+    const first = k - span; if (first < 0) break;
+    for (let s = 0; s < 2; s++) {
+      // s = 1 starts at the vowel. Only for windows holding 2+ vowels: otherwise every
+      // "-ap" or "-es" would count as "up" or "ass", and the inventory collapses.
+      const from = s === 0 ? pb.ss[first] : pb.sn[first];
+      if (s === 1 && from === pb.ss[first]) continue;
+      if (s === 0 || first < k) { const key = windowKey(pb, from, endFull); if (key >= 0 && set.has(key)) return true; }
+      // Running on into the next onset ("sto.pa" ~ "stop") only for windows of 2+ vowels, or when
+      // the onset is a glide, which is how diphthong words form ("ha.je" ~ "hi").
+      const glide = pb.ph[pb.ss[k]] === PHI['j'] || pb.ph[pb.ss[k]] === PHI['w'];
+      if (endOn > pb.ss[k] && first < k && (glide ? (s === 0 || first < k - 1) : first < k - 1)) {
+        const key = windowKey(pb, from, endOn); if (key >= 0 && set.has(key)) return true; }
+    }
+  }
+  return false;
+}
+CE.hitsBlock = (pb, k) => hitsSet(pb, k, BLOCK);
+CE.hitsHeld = (pb, k) => hitsSet(pb, k, HELD);
+
+const FALLBACK = ['@', 'l@', 'm@', 'nu', 'vO'].map(w => [...w].map(c => PHI[c]));
+function genSyllable(pb, k, rng, fl) {
+  const start = pb.np, r = rng.next(); let shape = 0;
+  while (shape < 3 && r >= fl.shapeCum[shape]) shape++;
+  // Avoid vowel hiatus ("ri.i"): a bare vowel only starts a phrase or follows a coda.
+  if (shape === 0 && k > 0 && isV(pb.ph[start - 1])) shape = 1;
+  let p = start;
+  if (shape === 3) { const o = ONSET2[rng.int(ONSET2.length)]; pb.ph[p++] = o[0]; pb.ph[p++] = o[1]; }
+  else if (shape >= 1) pb.ph[p++] = pick(fl.C, rng.next());
+  const nuc = p; pb.ph[p++] = pick(fl.V, rng.next());
+  if (shape === 2) pb.ph[p++] = pick(fl.K, rng.next());
+  pb.ss[k] = start; pb.sl[k] = p - start; pb.sn[k] = nuc;
+}
+// Fills pb with n syllables, re-rolling any syllable that completes a real word.
+function genPhrase(pb, rng, fl, n) {
+  pb.n = 0; pb.np = 0; let rerolls = 0;
+  for (let k = 0; k < n; k++) {
+    let tries = 0;
+    for (;;) {
+      genSyllable(pb, k, rng, fl); pb.n = k + 1;
+      if (!hitsSet(pb, k, BLOCK)) break;
+      rerolls++;
+      if (++tries >= 8) break;
+    }
+    if (tries >= 8) { // fallbacks; if even these complete a word, end the phrase here
+      let ok = false;
+      for (let f = 0; f < FALLBACK.length && !ok; f++) {
+        const s = pb.ss[k], fb = FALLBACK[f]; for (let i = 0; i < fb.length; i++) pb.ph[s + i] = fb[i];
+        pb.sl[k] = fb.length; pb.sn[k] = s + fb.length - 1; pb.n = k + 1; ok = !hitsSet(pb, k, BLOCK);
+      }
+      if (!ok) { pb.n = k; break; }
+    }
+    pb.np = pb.ss[k] + pb.sl[k];
+  }
+  return rerolls;
+}
+CE.genPhrase = genPhrase;
+CE.phraseText = (pb) => { let s = ''; for (let k = 0; k < pb.n; k++) { if (k) s += '.';
+  for (let i = 0; i < pb.sl[k]; i++) s += CE.PH[pb.ph[pb.ss[k] + i]]; } return s; };
+
+/* ---- Prosody and segment planning ----
+   A phrase becomes a list of segments; each holds targets for the voice. */
+const SF = 16, MAXSEG = 128;
+// Segment fields
+const S_DUR=0, S_F1=1, S_F2=2, S_F3=3, S_F4=4, S_VA=5, S_ASP=6, S_FR=7, S_FRF=8, S_FRBW=9, S_F0=10, S_TAUF=11, S_BURST=12, S_NAS=13, S_LEV=14, S_TAUA=15;
+CE.SEGF = SF; CE.MAXSEG = MAXSEG;
+// Adult reference formants (Hz) for i e E a O o u @
+const VF = [[270,2290,3010,3600],[390,2300,2800,3600],[530,1840,2480,3500],[750,1300,2500,3500],
+            [570,880,2400,3300],[430,800,2400,3300],[300,870,2240,3300],[500,1500,2500,3500]];
+// Consonants: type 0 stop, 1 fricative, 2 nasal, 3 liquid/glide, 4 h
+// [type, voiced, F1,F2,F3, fricF, fricBW, fricAmp, durMs]
+const CS = {
+  p:[0,0,220,900,2200, 1200,2500,0.30,45], t:[0,0,220,1700,2700, 4200,2500,0.45,45], k:[0,0,220,-1,-1, 2300,1300,0.45,50],
+  b:[0,1,220,900,2200, 1200,2500,0.18,40], d:[0,1,220,1700,2700, 4200,2500,0.25,38], g:[0,1,220,-1,-1, 2300,1300,0.25,42],
+  s:[1,0,320,1600,2700, 6200,2200,0.38,80], z:[1,1,300,1600,2700, 6000,2200,0.22,62], S:[1,0,300,1900,2500, 3200,1400,0.42,75],
+  f:[1,0,320,1100,2300, 6500,7000,0.10,62], v:[1,1,300,1100,2300, 6500,7000,0.06,55],
+  m:[2,1,270,1000,2200, 0,0,0,58], n:[2,1,270,1500,2500, 0,0,0,55],
+  l:[3,1,360,1150,2700, 0,0,0,46], r:[3,1,400,1150,1600, 0,0,0,44], j:[3,1,280,2200,3000, 0,0,0,40], w:[3,1,300,650,2300, 0,0,0,42],
+  h:[4,0,0,0,0, 0,0,0,52],
+};
+const CSI = new Array(26); for (const ch in CS) CSI[PHI[ch]] = CS[ch];
+
+// Scratch outputs of the planner (module level, so planning allocates nothing).
+CE.plan = {dur: 0, nSeg: 0, nSyl: 0, sylMid: new Float64Array(MAXSYL), sylF0: new Float64Array(MAXSYL),
+  sylStress: new Uint8Array(MAXSYL), sylEnd: new Float64Array(MAXSYL), sylVEnd: new Float64Array(MAXSYL)};
+const PB = new PhraseBuf();
+const VT = new Float64Array(4);
+
+function segPut(buf, i, dur, f1, f2, f3, f4, va, asp, fr, frf, frbw, f0, tauF, burst, nas, lev, tauA) {
+  const o = i * SF;
+  buf[o]=dur; buf[o+1]=f1; buf[o+2]=f2; buf[o+3]=f3; buf[o+4]=f4; buf[o+5]=va; buf[o+6]=asp; buf[o+7]=fr;
+  buf[o+8]=frf; buf[o+9]=frbw; buf[o+10]=f0; buf[o+11]=tauF; buf[o+12]=burst; buf[o+13]=nas; buf[o+14]=lev; buf[o+15]=tauA;
+}
+
+// Plans one phrase of nSyl syllables into seg. Returns the number of segments.
+// prosody: f0 base (Hz), range factor, rate multiplier, question flag.
+CE.DECL = 0.16;
+function planPhrase(seg, rng, fl, f0b, range, rateMul, question, nSyl, sr) {
+  genPhrase(PB, rng, fl, nSyl);
+  const n = PB.n, P = CE.plan; let si = 0, t = 0;
+  const ms = sr / 1000, rateK = (5.5 / fl.rate) / rateMul;
+  const key = 1 + 0.05 * range * rng.normal();
+  let nextStress = rng.next() < 0.6 ? 0 : 1, prevF0 = f0b;
+  for (let k = 0; k < n; k++) {
+    const stressed = k === nextStress; if (stressed) nextStress += 2 + (rng.next() < 0.45 ? 1 : 0);
+    const last = k === n - 1, prog = n > 1 ? k / (n - 1) : 0;
+    let f0 = f0b * key * Math.pow(1 - CE.DECL, prog) * (1 + (stressed ? 0.08 * range : 0)) * (1 + 0.02 * range * rng.normal());
+    const lev = (stressed ? 1.41 : 1) * (1 - 0.3 * prog);
+    const dsC = rateK * (stressed ? 1.15 : 1) * (last ? 1.15 : 1);
+    const dsV = rateK * fl.vowelLen * (stressed ? 1.5 : 1) * (last ? 1.3 : 1);
+    const v = PB.ph[PB.sn[k]], vf = VF[v], u = fl.undershoot * (stressed ? 0.6 : 1);
+    for (let j = 0; j < 4; j++) VT[j] = vf[j] + u * (VF[7][j] - vf[j]);
+    const s0 = PB.ss[k], s1 = s0 + PB.sl[k];
+    for (let i = s0; i < s1; i++) {
+      const p = PB.ph[i];
+      if (si >= MAXSEG - 4) break;
+      if (isV(p)) {
+        const d = 95 * dsV * ms;
+        P.sylMid[k] = t + d * 0.5; P.sylF0[k] = f0; P.sylStress[k] = stressed ? 1 : 0;
+        if (last) { // final contour: statements fall, questions rise
+          // questions suspend declination: the rise starts from the previous syllable's pitch
+          const qb = Math.max(f0, prevF0), fa = question ? qb * 1.04 : f0, fb = question ? qb * 1.36 : f0 * 0.93;
+          segPut(seg, si++, d * 0.45, VT[0],VT[1],VT[2],VT[3], 1, 0, 0, 0, 0, fa, fl.tauV, 0, 0, lev, 0.010); t += d * 0.45;
+          segPut(seg, si++, d * 0.55, VT[0],VT[1],VT[2],VT[3], 1, 0, 0, 0, 0, fb, fl.tauV, 0, 0, lev * 0.8, 0.012); t += d * 0.55;
+          P.sylVEnd[k] = t;
+        } else { segPut(seg, si++, d, VT[0],VT[1],VT[2],VT[3], 1, 0, 0, 0, 0, f0, fl.tauV, 0, 0, lev, 0.010); t += d; P.sylVEnd[k] = t; }
+        continue;
+      }
+      const c = CSI[p], ty = c[0], voiced = c[1];
+      let F2 = c[3], F3 = c[4];
+      if (F2 < 0) { F2 = 0.5 * (1900 + VT[1]); F3 = 0.5 * (2400 + VT[2]); } // velar locus follows the vowel
+      const dur = c[8] * dsC * ms, f0c = f0 * (voiced ? 0.97 : 1);
+      if (ty === 0) { // stop: closure, then burst and aspiration into the vowel
+        const clo = dur, rel = (voiced ? 12 : 34) * dsC * ms;
+        segPut(seg, si++, clo, c[2], F2, F3, VT[3], voiced ? 0.10 : 0, 0, 0, c[5], c[6], f0c, 0.012, 0, 0, lev, 0.004); t += clo;
+        segPut(seg, si++, rel, VT[0], VT[1], VT[2], VT[3], voiced ? 0.55 : 0, voiced ? 0.04 : 0.32, 0, c[5], c[6], f0c, 0.030, c[7], 0, lev, 0.003); t += rel;
+      } else if (ty === 1) {
+        segPut(seg, si++, dur, 0.5*(c[2]+VT[0]), 0.5*(c[3]+VT[1]), 0.5*(c[4]+VT[2]), VT[3], voiced ? 0.45 : 0, 0.02, c[7], c[5], c[6], f0c, 0.022, 0, 0, lev, 0.008); t += dur;
+      } else if (ty === 2) {
+        segPut(seg, si++, dur, c[2], c[3], c[4], VT[3], 0.42, 0, 0, 0, 0, f0c, 0.018, 0, 1, lev, 0.012); t += dur;
+      } else if (ty === 3) {
+        segPut(seg, si++, dur, c[2], c[3], c[4], VT[3], 0.7, 0, 0, 0, 0, f0c, 0.034, 0, 0, lev, 0.012); t += dur;
+      } else { // h: aspiration through the coming vowel's tract
+        segPut(seg, si++, dur, VT[0], VT[1], VT[2], VT[3], 0, 0.42, 0, 0, 0, f0, 0.010, 0, 0, lev, 0.008); t += dur;
+      }
+    }
+    P.sylEnd[k] = t; prevF0 = f0;
+  }
+  P.nSeg = si; P.dur = t; P.nSyl = n;
+  return si;
+}
+CE.planPhrase = planPhrase;
+
+// Backchannels ("mm", "mhm", "uh-huh"): low-effort non-words.
+function planBackchannel(seg, rng, f0b, sr) {
+  const ms = sr / 1000, kind = rng.int(3), lev = 0.42; let si = 0, t = 0;
+  const N = VF[7];
+  if (kind === 0) { const d = rng.range(180, 300) * ms;
+    segPut(seg, si++, d * 0.5, 270, 1000, 2200, 3300, 0.45, 0, 0, 0, 0, f0b * 0.95, 0.02, 0, 1, lev, 0.02); t += d * 0.5;
+    segPut(seg, si++, d * 0.5, 270, 1000, 2200, 3300, 0.40, 0, 0, 0, 0, f0b * 1.04, 0.02, 0, 1, lev, 0.03); t += d * 0.5;
+  } else if (kind === 1) {
+    segPut(seg, si++, 110 * ms, 270, 1000, 2200, 3300, 0.45, 0, 0, 0, 0, f0b * 0.92, 0.02, 0, 1, lev, 0.015); t += 110 * ms;
+    segPut(seg, si++, 50 * ms, 270, 1000, 2200, 3300, 0, 0.05, 0, 0, 0, f0b, 0.02, 0, 1, lev, 0.006); t += 50 * ms;
+    segPut(seg, si++, 170 * ms, 270, 1000, 2200, 3300, 0.45, 0, 0, 0, 0, f0b * 1.08, 0.02, 0, 1, lev, 0.02); t += 170 * ms;
+  } else {
+    segPut(seg, si++, 120 * ms, N[0], N[1], N[2], N[3], 0.6, 0, 0, 0, 0, f0b * 0.95, 0.03, 0, 0, lev, 0.015); t += 120 * ms;
+    segPut(seg, si++, 55 * ms, N[0], N[1], N[2], N[3], 0, 0.35, 0, 0, 0, f0b, 0.03, 0, 0, lev, 0.006); t += 55 * ms;
+    segPut(seg, si++, 150 * ms, N[0], N[1], N[2], N[3], 0.6, 0, 0, 0, 0, f0b * 1.08, 0.03, 0, 0, lev, 0.02); t += 150 * ms;
+  }
+  const P = CE.plan; P.nSeg = si; P.dur = t; P.nSyl = 0; return si;
+}
+const LAUGH_V = [3, 2, 7]; // a, E, @
+// Laughter: breathy "ha" bursts at 4-6 Hz, pitch falling, energy fading.
+function planLaugh(seg, rng, f0b, sr) {
+  const ms = sr / 1000, n = 3 + rng.int(4), vw = VF[LAUGH_V[rng.int(3)]], rate = rng.range(4.2, 6);
+  let si = 0, t = 0; const per = 1000 / rate;
+  for (let i = 0; i < n; i++) {
+    const f0 = f0b * 1.45 * (1 - 0.06 * i) * (1 + 0.04 * rng.normal()), lev = 0.9 * (1 - 0.12 * i);
+    segPut(seg, si++, per * 0.38 * ms, vw[0], vw[1], vw[2], vw[3], 0, 0.55, 0, 0, 0, f0, 0.02, 0, 0, lev, 0.005); t += per * 0.38 * ms;
+    segPut(seg, si++, per * 0.62 * ms, vw[0], vw[1], vw[2], vw[3], 0.85, 0.12, 0, 0, 0, f0, 0.02, 0, 0, lev, 0.008); t += per * 0.62 * ms;
+  }
+  const P = CE.plan; P.nSeg = si; P.dur = t; P.nSyl = 0; return si;
+}
+CE.planBackchannel = planBackchannel; CE.planLaugh = planLaugh;
+
+/* ===================== 3. VOICE SYNTHESIS ===================== */
+// Klatt-style cascade formant voice: Rosenberg glottal pulse + breath noise, four
+// cascaded resonators, a parallel frication branch for hisses and bursts.
+const TWO_PI = 6.283185307179586, TP = 0.40, TN = 0.16;
+const BW0 = [60, 90, 150, 200];
+const UPF = [4400, 5500, 6600, 7700, 8800], UPB = [300, 500, 700, 900, 1100], NUP = 5;
+// RBJ high-shelf biquad, +12 dB at 1.5 kHz, 48 kHz (the engine always runs at 48 kHz, D5).
+const [SH_B0, SH_B1, SH_B2, SH_A1, SH_A2] = (() => {
+  const A = Math.pow(10, 12 / 40), w = TWO_PI * 1500 / 48000, cs = Math.cos(w), al = Math.sin(w) / 2 * Math.sqrt((A + 1 / A) * (1 / 0.7 - 1) + 2), sq = 2 * Math.sqrt(A) * al;
+  const a0 = (A + 1) - (A - 1) * cs + sq;
+  return [A * ((A + 1) + (A - 1) * cs + sq) / a0, -2 * A * ((A - 1) + (A + 1) * cs) / a0, A * ((A + 1) + (A - 1) * cs - sq) / a0,
+    2 * ((A - 1) - (A + 1) * cs) / a0, ((A + 1) - (A - 1) * cs - sq) / a0];
+})();
+class Voice {
+  constructor(sr) {
+    this.sr = sr; this.seg = new Float32Array(MAXSEG * SF);
+    this.active = false; this.agent = -1; this.nSeg = 0; this.si = 0; this.left = 0; this.ending = false;
+    this.F = new Float64Array(4); this.Ft = new Float64Array(4);
+    this.ra = new Float64Array(4); this.rb = new Float64Array(4); this.rc = new Float64Array(4);
+    this.y1 = new Float64Array(4); this.y2 = new Float64Array(4);
+    // fixed upper resonances F5-F9: coefficients a,b,c and state
+    this.ua = new Float64Array(NUP); this.ub = new Float64Array(NUP); this.uc = new Float64Array(NUP);
+    this.u1 = new Float64Array(NUP); this.u2 = new Float64Array(NUP);
+    this.dline = new Float32Array(64);
+    this.cF0 = 1 - Math.exp(-CE.CTRL / (0.03 * sr)); // F0 glides with a 30 ms time constant
+    this.reset();
+  }
+  reset() {
+    this.f0 = 120; this.f0t = 120; this.va = 0; this.vat = 0; this.asp = 0; this.aspt = 0; this.fr = 0; this.frt = 0;
+    this.lev = 0; this.levt = 0; this.cA = 0.01; this.cF = 0.1; this.nas = 0; this.burst = 0;
+    this.fa = 0; this.fb = 0; this.fc = 0; this.fy1 = 0; this.fy2 = 0;
+    this.phase = 0; this.prevFlow = 0; this.hx1 = 0; this.hx2 = 0; this.hy1 = 0; this.hy2 = 0; this.flow = 0; this.perJit = 0; this.perShim = 1; this.sub = 0; this.tiltY = 0;
+    this.ctr = 0; this.fade = 1; this.fadeStep = 0;
+    this.gL = 0; this.gR = 0; this.gLt = 0; this.gRt = 0; this.dL = 0; this.dR = 0; this.airA = 0; this.airY = 0;
+    this.send = 0; this.dw = 0; this.env = 0; this.mute = 0; this.orphan = false;
+    this.y1.fill(0); this.y2.fill(0); this.u1.fill(0); this.u2.fill(0); this.dline.fill(0);
+  }
+  // Traits: f0 (Hz, used by the planner), vtl factor, breath, rough, jitter, gain (linear)
+  begin(agent, vtl, breath, rough, jit, gain, nSeg, seed) {
+    this.reset();
+    this.agent = agent; this.vtl = vtl; this.breath = breath; this.rough = rough; this.jit = jit; this.gain = gain;
+    this.nSeg = nSeg; this.si = 0; this.left = 0; this.ending = false; this.active = true;
+    this.ns = (seed | 0) || 1;
+    this.tiltA = 0.92 - 0.45 * breath;
+    this.burstDecay = Math.exp(-1 / (0.0035 * this.sr));
+    // Start the tract on the first target so the utterance does not glide in from nowhere.
+    const s = this.seg;
+    for (let k = 0; k < 4; k++) { this.F[k] = s[1 + k] / vtl; this.Ft[k] = this.F[k]; }
+    this.f0 = s[S_F0]; this.f0t = this.f0;
+    this.coeffs();
+    // Fixed upper resonances (F5-F9). A cascade cut off at F4 falls away steeply above it;
+    // real tracts keep their high end because of the formants above (Klatt's higher-pole correction).
+    for (let k = 0; k < NUP; k++) {
+      const f = Math.min(UPF[k] / vtl, 0.45 * this.sr), r = Math.exp(-Math.PI * UPB[k] / this.sr);
+      const b = 2 * r * Math.cos(TWO_PI * f / this.sr), c = -r * r; this.ua[k] = 1 - b - c; this.ub[k] = b; this.uc[k] = c;
+    }
+  }
+  fadeOut(sec) { if (this.active) this.fadeStep = 1 / Math.max(1, sec * this.sr); }
+  nextSeg() {
+    const s = this.seg, sr = this.sr;
+    if (this.si < this.nSeg) {
+      const o = this.si * SF, iv = 1 / this.vtl;
+      this.left = Math.max(1, s[o + S_DUR] | 0);
+      this.Ft[0] = s[o + S_F1] * iv; this.Ft[1] = s[o + S_F2] * iv; this.Ft[2] = s[o + S_F3] * iv; this.Ft[3] = s[o + S_F4] * iv;
+      this.vat = s[o + S_VA]; this.aspt = s[o + S_ASP]; this.frt = s[o + S_FR]; this.f0t = s[o + S_F0];
+      this.nas = s[o + S_NAS]; this.levt = s[o + S_LEV];
+      this.cF = 1 - Math.exp(-CE.CTRL / (s[o + S_TAUF] * sr));
+      this.cA = 1 - Math.exp(-1 / (s[o + S_TAUA] * sr));
+      if (s[o + S_BURST] > 0) this.burst += s[o + S_BURST];
+      if (s[o + S_FRF] > 0) this.setFric(s[o + S_FRF] * (0.85 + 0.15 * iv), s[o + S_FRBW]);
+      this.si++; return true;
+    }
+    if (!this.ending) { this.ending = true; this.vat = 0; this.aspt = 0; this.frt = 0; this.cA = 1 - Math.exp(-1 / (0.012 * sr));
+      this.left = (0.06 * sr) | 0; return true; }
+    this.active = false; return false;
+  }
+  setFric(f, bw) {
+    const sr = this.sr; f = Math.min(f, 0.45 * sr);
+    const r = Math.exp(-Math.PI * bw / sr);
+    this.fb = 2 * r * Math.cos(TWO_PI * f / sr); this.fc = -r * r; this.fa = (1 - r) * 1.6;
+  }
+  coeffs() {
+    const sr = this.sr, br = this.breath, nas = this.nas;
+    for (let k = 0; k < 4; k++) {
+      const f = Math.min(this.F[k], 0.45 * sr);
+      let bw = BW0[k] * (1 + 0.25 * br);
+      if (k === 0) bw += 60 * br + 90 * nas; else if (k === 1) bw *= 1 + 0.6 * nas;
+      const r = Math.exp(-Math.PI * bw / sr), b = 2 * r * Math.cos(TWO_PI * f / sr), c = -r * r;
+      this.rb[k] = b; this.rc[k] = c; this.ra[k] = 1 - b - c;
+    }
+  }
+  newPeriod() {
+    const r1 = this.rnd(), r2 = this.rnd();
+    this.perJit = r1 * this.jit * (1 + 2 * this.rough);
+    this.sub ^= 1;
+    this.perShim = (1 + r2 * 0.06 * (0.3 + this.rough)) * (this.sub ? 1 - 0.35 * this.rough : 1);
+  }
+  rnd() { let x = this.ns; x ^= x << 13; x ^= x >>> 17; x ^= x << 5; this.ns = x; return (x | 0) / 2147483648; }
+  render(outL, outR, send, n) {
+    if (!this.active) return;
+    const sr = this.sr, dl = this.dline;
+    const gLs = (this.gLt - this.gL) / n, gRs = (this.gRt - this.gR) / n;
+    const r0a = this.ra, r0b = this.rb, r0c = this.rc, Y1 = this.y1, Y2 = this.y2;
+    const ua = this.ua, ub = this.ub, uc = this.uc, U1 = this.u1, U2 = this.u2;
+    const breathK = 0.30 * this.breath, gainK = this.gain * 0.055; // about -6 dBFS peak at 1 m: headroom for export, which has no limiter
+    for (let i = 0; i < n; i++) {
+      if (this.left <= 0 && !this.nextSeg()) break;
+      this.left--;
+      if ((this.ctr++ & 15) === 0) {
+        for (let k = 0; k < 4; k++) this.F[k] += (this.Ft[k] - this.F[k]) * this.cF;
+        this.f0 += (this.f0t - this.f0) * this.cF0;
+        this.coeffs();
+      }
+      const cA = this.cA;
+      this.va += (this.vat - this.va) * cA; this.asp += (this.aspt - this.asp) * cA;
+      this.fr += (this.frt - this.fr) * cA; this.lev += (this.levt - this.lev) * 0.004;
+      // glottal source
+      const f0 = this.f0 * (1 + this.perJit);
+      this.phase += f0 / sr;
+      if (this.phase >= 1) { this.phase -= 1; this.newPeriod(); }
+      const ph = this.phase; let flow;
+      if (ph < TP) flow = 0.5 * (1 - Math.cos(Math.PI * ph / TP));
+      else if (ph < TP + TN) flow = Math.cos(1.5707963267948966 * (ph - TP) / TN);
+      else flow = 0;
+      const dflow = (flow - this.prevFlow) * sr / (f0 * 10); this.prevFlow = flow;
+      this.tiltY += (dflow * this.va * this.perShim - this.tiltY) * this.tiltA;
+      const nz = this.rnd(), nz2 = this.rnd();
+      let x = this.tiltY + nz * (this.asp * 0.5 + breathK * this.va * (0.15 + 0.85 * flow));
+      // cascade F1..F4
+      let y;
+      y = r0a[0] * x + r0b[0] * Y1[0] + r0c[0] * Y2[0]; Y2[0] = Y1[0]; Y1[0] = y; x = y;
+      y = r0a[1] * x + r0b[1] * Y1[1] + r0c[1] * Y2[1]; Y2[1] = Y1[1]; Y1[1] = y; x = y;
+      y = r0a[2] * x + r0b[2] * Y1[2] + r0c[2] * Y2[2]; Y2[2] = Y1[2]; Y1[2] = y; x = y;
+      y = r0a[3] * x + r0b[3] * Y1[3] + r0c[3] * Y2[3]; Y2[3] = Y1[3]; Y1[3] = y; x = y;
+      for (let k = 0; k < NUP; k++) { y = ua[k] * x + ub[k] * U1[k] + uc[k] * U2[k]; U2[k] = U1[k]; U1[k] = y; x = y; }
+      // frication / burst branch
+      const fexc = nz2 * (this.fr * (this.va > 0.1 ? 0.6 + 0.4 * flow : 1) + this.burst);
+      this.burst *= this.burstDecay;
+      const fy = this.fa * fexc + this.fb * this.fy1 + this.fc * this.fy2; this.fy2 = this.fy1; this.fy1 = fy;
+      // High shelf (+12 dB above ~1.5 kHz): brings the long-term spectrum close to real speech.
+      const hs = SH_B0 * x + SH_B1 * this.hx1 + SH_B2 * this.hx2 - SH_A1 * this.hy1 - SH_A2 * this.hy2;
+      this.hx2 = this.hx1; this.hx1 = x; this.hy2 = this.hy1; this.hy1 = hs;
+      let out = (hs + fy) * this.lev * gainK;
+      if (this.fadeStep > 0) { this.fade -= this.fadeStep; if (this.fade <= 0) { this.fade = 0; this.active = false; } out *= this.fade; }
+      // space: air absorption, ITD, pan
+      this.airY += (out - this.airY) * (1 - this.airA);
+      const ya = this.airY * (1 - this.mute);
+      const a = ya < 0 ? -ya : ya; this.env = a > this.env ? a : this.env * 0.9995;
+      send[i] += ya * this.send;
+      const w = this.dw; dl[w & 63] = ya;
+      let p = w - this.dL, i0 = Math.floor(p), fr = p - i0;
+      const vL = dl[i0 & 63] * (1 - fr) + dl[(i0 + 1) & 63] * fr;
+      p = w - this.dR; i0 = Math.floor(p); fr = p - i0;
+      const vR = dl[i0 & 63] * (1 - fr) + dl[(i0 + 1) & 63] * fr;
+      this.dw = w + 1;
+      outL[i] += vL * this.gL; outR[i] += vR * this.gR;
+      this.gL += gLs; this.gR += gRs;
+      if (!this.active) break;
+    }
+    this.gL = this.gLt; this.gR = this.gRt;
+  }
+}
+CE.Voice = Voice;
+
+/* ===================== 4. AGENTS AND MOOD (conversations) ===================== */
+// Agent traits: register (f0), pitch range, vocal tract length, breathiness,
+// roughness, jitter, talkativeness, loudness (dB). Mood arrives in M4.
+CE.rollTraits = function (seed, id, femaleShare) {
+  const r = new Rng(hash3(seed, CE.STREAM.TRAITS, id));
+  const female = r.next() < femaleShare;
+  return {
+    f0: Math.round(female ? r.range(165, 250) : r.range(88, 150)),
+    vtl: +(female ? r.range(0.82, 0.95) : r.range(0.95, 1.16)).toFixed(3),
+    range: +r.range(0.75, 1.25).toFixed(2),
+    breath: +(female ? r.range(0.15, 0.5) : r.range(0.05, 0.35)).toFixed(2),
+    rough: +r.range(0.0, 0.35).toFixed(2),
+    jit: +r.range(0.006, 0.014).toFixed(4),
+    talk: +r.range(0.65, 1.4).toFixed(2),
+    loud: +r.range(-3, 3).toFixed(1),
+  };
+};
+CE.buildScene = function (presetKey, seed, femaleShare) {
+  const p = CE.PRESETS[presetKey];
+  const sc = {version: 1, preset: presetKey, seed, room: p.room, flavour: p.flavour, mode: 'conversation', nearVoices: 24,
+    femaleShare: femaleShare == null ? 0.5 : femaleShare, w: p.w, h: p.h, listener: {x: p.listener[0], y: p.listener[1]},
+    groups: [], agents: [], nextId: 1};
+  for (const t of p.tables) CE.addTable(sc, t[0], t[1], t[2]);
+  return sc;
+};
+CE.addTable = function (sc, x, y, size) {
+  const gid = sc.nextId++, members = [];
+  const r = size <= 2 ? 0.55 : 0.75, a0 = (hash3(sc.seed, gid, 7) % 360) * Math.PI / 180;
+  for (let i = 0; i < size; i++) {
+    const id = sc.nextId++, a = a0 + i * TWO_PI / size;
+    sc.agents.push({id, group: gid, x: +(x + r * Math.cos(a)).toFixed(2), y: +(y + r * Math.sin(a)).toFixed(2),
+      traits: CE.rollTraits(sc.seed, id, sc.femaleShare)});
+    members.push(id);
+  }
+  sc.groups.push({id: gid, x, y, members});
+  return gid;
+};
+
+class Engine {
+  constructor(sr, dsp) {
+    this.sr = sr; this.dsp = dsp !== false; this.t = 0;
+    const NA = CE.MAX_AGENTS, NG = CE.MAX_GROUPS;
+    this.voices = []; for (let i = 0; i < CE.MAX_VOICES; i++) this.voices.push(new Voice(sr));
+    this.scratch = new Float32Array(MAXSEG * SF);
+    this.n = 0; this.ng = 0;
+    this.ax = new Float64Array(NA); this.ay = new Float64Array(NA); this.aid = new Int32Array(NA); this.ag = new Int16Array(NA);
+    this.f0 = new Float64Array(NA); this.range = new Float64Array(NA); this.vtl = new Float64Array(NA); this.breath = new Float64Array(NA);
+    this.rough = new Float64Array(NA); this.jit = new Float64Array(NA); this.talk = new Float64Array(NA); this.loud = new Float64Array(NA);
+    this.uttEnd = new Float64Array(NA); this.inTurn = new Uint8Array(NA); this.turnEnd = new Float64Array(NA);
+    this.nextAt = new Float64Array(NA); this.cutAt = new Float64Array(NA); this.laughAt = new Float64Array(NA);
+    this.uttKind = new Uint8Array(NA); this.talkSum = new Float64Array(NA); this.uttN = new Int32Array(NA); this.voiceOf = new Int16Array(NA); this.solo = new Uint8Array(NA);
+    this.rngs = [];
+    this.gHolder = new Int16Array(NG); this.gNext = new Int16Array(NG); this.gNextAt = new Float64Array(NG);
+    this.gIntAt = new Float64Array(NG); this.gStart = new Int32Array(NG); this.gCount = new Int16Array(NG);
+    this.gMem = new Int16Array(NA); this.grngs = [];
+    this.lx = 0; this.ly = 0; this.sendGain = 0.3; this.nearVoices = 24; this.mode = 0; this.lab = null; this.soloOn = false;
+    this.flavour = CE.FLAVOURS.continental; this.seed = 1; this.utt = 0;
+    this.snap = new Float32Array(2);
+    this.stats = null;
+  }
+  setScene(sc) {
+    this.lab = null; this.seed = sc.seed | 0; this.flavour = CE.FLAVOURS[sc.flavour] || CE.FLAVOURS.continental;
+    this.mode = sc.mode === 'monologue' ? 1 : 0;
+    this.nearVoices = Math.max(1, Math.min(CE.MAX_VOICES, sc.nearVoices || 24));
+    const room = CE.ROOMS[sc.room] || CE.ROOMS.cafe; this.sendGain = 1 / room.rc;
+    this.lx = sc.listener.x; this.ly = sc.listener.y;
+    this.orphanVoices();
+    const idx = new Map(); this.n = Math.min(sc.agents.length, CE.MAX_AGENTS); this.rngs.length = 0;
+    for (let i = 0; i < this.n; i++) {
+      const a = sc.agents[i], tr = a.traits; idx.set(a.id, i);
+      this.aid[i] = a.id; this.ax[i] = a.x; this.ay[i] = a.y;
+      this.f0[i] = tr.f0; this.range[i] = tr.range; this.vtl[i] = tr.vtl; this.breath[i] = tr.breath; this.rough[i] = tr.rough;
+      this.jit[i] = tr.jit; this.talk[i] = tr.talk; this.loud[i] = Math.pow(10, tr.loud / 20);
+      this.uttEnd[i] = 0; this.inTurn[i] = 0; this.nextAt[i] = 0; this.cutAt[i] = -1; this.laughAt[i] = -1; this.voiceOf[i] = -1; this.talkSum[i] = 0; this.uttN[i] = 0;
+      this.solo[i] = 0;
+      this.rngs.push(new Rng(hash3(this.seed, CE.STREAM.AGENT, a.id)));
+    }
+    this.ng = 0; this.grngs.length = 0; let m = 0;
+    const t = this.t;
+    for (const g of sc.groups) {
+      if (this.ng >= CE.MAX_GROUPS) break;
+      const gi = this.ng++; this.gStart[gi] = m; let c = 0;
+      for (const id of g.members) { const ai = idx.get(id); if (ai == null) continue; this.gMem[m++] = ai; this.ag[ai] = gi; c++; }
+      this.gCount[gi] = c; this.gHolder[gi] = -1; this.gIntAt[gi] = -1;
+      const gr = new Rng(hash3(this.seed, CE.STREAM.GROUP, g.id)); this.grngs.push(gr);
+      this.gNext[gi] = c ? this.pickSpeaker(gi, -1) : -1; this.gNextAt[gi] = t + gr.range(0.05, 1.8) * this.sr;
+    }
+    for (let i = 0; i < this.n; i++) if (this.mode === 1) this.nextAt[i] = t + this.rngs[i].range(0, 4) * this.sr;
+    this.snap = new Float32Array(2 + this.n);
+  }
+  setLab(o) {
+    // One agent in front of the listener, dry. Same code path as the crowd.
+    this.n = 1; this.ng = 0; this.lab = o; this.mode = 2; this.sendGain = 0;
+    this.flavour = CE.FLAVOURS[o.flavour] || CE.FLAVOURS.continental;
+    this.lx = 0; this.ly = 0; this.ax[0] = 0; this.ay[0] = -1; this.aid[0] = 0;
+    const tr = o.traits;
+    this.f0[0] = tr.f0; this.range[0] = tr.range; this.vtl[0] = tr.vtl; this.breath[0] = tr.breath; this.rough[0] = tr.rough;
+    this.jit[0] = tr.jit; this.talk[0] = 1; this.loud[0] = 1; this.solo[0] = 0; this.soloOn = false;
+    this.uttEnd[0] = 0; this.cutAt[0] = -1; this.laughAt[0] = -1; this.voiceOf[0] = -1; this.inTurn[0] = 0;
+    this.orphanVoices();
+    this.uttN[0] = 0;
+    this.rngs.length = 0; this.rngs.push(new Rng(hash3(o.seed | 0, CE.STREAM.LAB, 0)));
+    this.nextAt[0] = this.t + 0.02 * this.sr; this.labSaid = 0;
+    this.snap = new Float32Array(3);
+  }
+  // Voices still sounding when the scene changes fade out where they are (no click).
+  orphanVoices() { for (const v of this.voices) if (v.active) { v.orphan = true; v.fadeOut(0.03); } }
+  message(m) {
+    switch (m.type) {
+      case 'scene': this.setScene(m.scene); break;
+      case 'lab': this.setLab(m.lab); break;
+      case 'pos': for (let k = 0; k < m.list.length; k += 3) { const i = this.indexOf(m.list[k]); if (i >= 0) { this.ax[i] = m.list[k + 1]; this.ay[i] = m.list[k + 2]; } } break;
+      case 'listener': if (!this.lab) { this.lx = m.x; this.ly = m.y; } break;
+      case 'solo': this.soloOn = !!(m.ids && m.ids.length); this.solo.fill(0);
+        if (this.soloOn) for (const id of m.ids) { const i = this.indexOf(id); if (i >= 0) this.solo[i] = 1; } break;
+      case 'nearVoices': this.nearVoices = Math.max(1, Math.min(CE.MAX_VOICES, m.n)); break;
+    }
+  }
+  indexOf(id) { for (let i = 0; i < this.n; i++) if (this.aid[i] === id) return i; return -1; }
+  pickSpeaker(g, exclude) {
+    // Weight by talkativeness, damped by how much of the floor each person has had:
+    // people who have been quiet a while are more likely to come in.
+    const s = this.gStart[g], c = this.gCount[g], r = this.grngs[g]; let tot = 0, sum = 1e-9;
+    for (let k = 0; k < c; k++) sum += this.talkSum[this.gMem[s + k]];
+    for (let k = 0; k < c; k++) { const a = this.gMem[s + k]; if (a !== exclude) tot += this.talk[a] / (0.4 + 3 * this.talkSum[a] / sum); }
+    if (tot <= 0) return exclude;
+    let x = r.next() * tot;
+    for (let k = 0; k < c; k++) { const a = this.gMem[s + k]; if (a === exclude) continue;
+      x -= this.talk[a] / (0.4 + 3 * this.talkSum[a] / sum); if (x <= 0) return a; }
+    return this.gMem[s + c - 1] === exclude ? this.gMem[s] : this.gMem[s + c - 1];
+  }
+  // Plans an utterance for agent a and gives it a voice if one is free.
+  // kind 1 phrase, 2 backchannel, 3 laugh. Returns its length in samples.
+  speak(a, kind, question) {
+    const sr = this.sr, rng = this.rngs[a];
+    let vi = -1;
+    // Muted (non-solo) agents take no voice, so a soloed agent is never starved of one.
+    if (this.dsp && !(this.soloOn && !this.solo[a])) for (let i = 0; i < this.nearVoices; i++) if (!this.voices[i].active) { vi = i; break; }
+    const seg = vi >= 0 ? this.voices[vi].seg : this.scratch;
+    let ns;
+    if (kind === 1) {
+      const nSyl = this.lab && !this.lab.continuous ? this.lab.nSyl : Math.max(3, Math.min(12, Math.round(rng.lognormal(6.5, 0.38))));
+      const q = question != null ? question : rng.next() < 0.2;
+      ns = planPhrase(seg, rng, this.flavour, this.f0[a], this.range[a], 1, q, nSyl, sr);
+    } else if (kind === 2) ns = planBackchannel(seg, rng, this.f0[a], sr);
+    else ns = planLaugh(seg, rng, this.f0[a], sr);
+    const dur = CE.plan.dur;
+    if (vi >= 0) {
+      const v = this.voices[vi];
+      v.begin(a, this.vtl[a], this.breath[a], this.rough[a], this.jit[a], this.loud[a], ns, hash3(this.seed, this.aid[a], ++this.uttN[a]));
+      this.spatial(v);
+      v.gL = v.gLt; v.gR = v.gRt;
+    }
+    this.voiceOf[a] = vi; this.uttKind[a] = kind;
+    this.uttEnd[a] = this.t + dur; if (kind === 1) this.talkSum[a] += dur;
+    if (this.stats) this.stats.onUtt(a, kind, this.t, this.t + dur);
+    return dur;
+  }
+  stopUtt(a) {
+    const vi = this.voiceOf[a];
+    if (vi >= 0 && this.voices[vi].active && this.voices[vi].agent === a) this.voices[vi].fadeOut(0.05);
+    const end = this.t + 0.05 * this.sr;
+    if (this.stats && this.uttEnd[a] > end) this.stats.onCut(a, end);
+    if (this.uttEnd[a] > end) this.uttEnd[a] = end;
+  }
+  beginTurn(a, g) {
+    const sr = this.sr, r = this.rngs[a];
+    this.gHolder[g] = a; this.inTurn[a] = 1; this.nextAt[a] = this.t;
+    this.turnEnd[a] = this.t + r.lognormal(2.5, 0.55) * sr;
+    if (this.grngs[g].next() < 0.05 && this.gCount[g] > 1) this.gIntAt[g] = this.t + r.range(0.4, 0.9) * (this.turnEnd[a] - this.t);
+    if (this.stats) this.stats.onTurn(g, a, this.t);
+  }
+  // Simulation tick: one per 128-sample quantum.
+  tick(n) {
+    const t = this.t, sr = this.sr, dt = n / sr;
+    if (this.mode === 2) { // Voice Lab
+      const L = this.lab;
+      if (t >= this.uttEnd[0] && t >= this.nextAt[0] && (L.continuous || this.labSaid === 0)) {
+        const d = this.speak(0, 1, L.continuous ? null : !!L.question); this.labSaid++;
+        this.nextAt[0] = t + d + this.rngs[0].range(0.3, 0.7) * sr;
+      }
+      return;
+    }
+    if (this.mode === 0) for (let g = 0; g < this.ng; g++) {
+      if (this.gNext[g] >= 0 && t >= this.gNextAt[g]) { const a = this.gNext[g]; this.gNext[g] = -1; this.beginTurn(a, g); }
+      if (this.gIntAt[g] >= 0 && t >= this.gIntAt[g]) {
+        this.gIntAt[g] = -1; const h = this.gHolder[g];
+        if (h >= 0 && (this.inTurn[h] || t < this.uttEnd[h])) {
+          const m = this.pickSpeaker(g, h);
+          if (m !== h) { this.inTurn[h] = 0; this.cutAt[h] = t + this.grngs[g].range(0.05, 0.3) * sr;
+            this.gNext[g] = -1; if (this.stats) this.stats.interruptions++; this.beginTurn(m, g); }
+        }
+      }
+    }
+    for (let a = 0; a < this.n; a++) {
+      const r = this.rngs[a];
+      if (this.cutAt[a] >= 0 && t >= this.cutAt[a]) { this.cutAt[a] = -1; this.stopUtt(a); }
+      if (this.mode === 1) { // monologues: independent talkers, no turn-taking
+        // Each talker speaks runs of phrases like turns, at about a quarter of the time, but
+        // ignoring everyone else: the control clip for the M2 conversation test.
+        if (t >= this.uttEnd[a] && t >= this.nextAt[a]) {
+          if (!this.inTurn[a]) { this.inTurn[a] = 1; this.turnEnd[a] = t + r.lognormal(2.5, 0.55) * sr; }
+          const end = t + this.speak(a, 1);
+          if (end >= this.turnEnd[a]) { this.inTurn[a] = 0; this.nextAt[a] = end + r.lognormal(6.5, 0.6) * sr; }
+          else this.nextAt[a] = end + r.range(0.15, 0.4) * sr;
+        }
+        continue;
+      }
+      const g = this.ag[a];
+      if (this.inTurn[a]) {
+        if (t >= this.uttEnd[a] && t >= this.nextAt[a]) {
+          const d = this.speak(a, 1), end = t + d;
+          if (end >= this.turnEnd[a]) { // final phrase of the turn: hand the floor over
+            this.inTurn[a] = 0;
+            if (this.gHolder[g] === a && this.gNext[g] < 0 && this.gCount[g] > 1) {
+              const gr = this.grngs[g], nx = this.pickSpeaker(g, a);
+              const gap = gr.next() < 0.25 ? -gr.range(0.05, Math.min(0.5, 0.45 * d / sr)) : gr.lognormal(0.2, 0.5);
+              this.gNext[g] = nx; this.gNextAt[g] = end + gap * sr;
+              if (gr.next() < 0.12) { // a listener laughs as the turn ends; in a pair, the speaker does
+                let l = a; const s0 = this.gStart[g], off = gr.int(this.gCount[g]);
+                for (let k = 0; k < this.gCount[g]; k++) { const m = this.gMem[s0 + (k + off) % this.gCount[g]]; if (m !== a && m !== nx) { l = m; break; } }
+                this.laughAt[l] = end + (l === a ? gr.range(0.05, 0.3) : gr.range(-0.2, 0.4)) * sr; }
+            } else if (this.gCount[g] <= 1) { this.inTurn[a] = 1; this.turnEnd[a] = end + r.lognormal(2.5, 0.5) * sr; this.nextAt[a] = end + r.range(1, 4) * sr; }
+          } else this.nextAt[a] = end + r.range(0.15, 0.4) * sr;
+        }
+      } else if (t >= this.uttEnd[a]) {
+        if (this.laughAt[a] >= 0 && t >= this.laughAt[a]) { this.laughAt[a] = -1; this.speak(a, 3); }
+        else if (this.gHolder[g] >= 0 && this.gHolder[g] !== a && t < this.uttEnd[this.gHolder[g]] && r.next() < 0.1 * dt) this.speak(a, 2);
+      }
+    }
+  }
+  spatial(v) {
+    const a = v.agent, sr = this.sr;
+    const dx = this.ax[a] - this.lx, dy = this.ay[a] - this.ly;
+    const r = Math.max(1, Math.sqrt(dx * dx + dy * dy));
+    const s = dx / r, c = -dy / r; // listener faces "up" the map
+    let g = 1 / r; if (c < 0) g *= 1 + 0.15 * c;
+    if (this.soloOn && !this.solo[a]) g = 0;
+    const pan = (s + 1) * 0.7853981633974483;
+    v.gLt = g * Math.cos(pan); v.gRt = g * Math.sin(pan);
+    const itd = 0.0006 * sr * Math.abs(s);
+    v.dL = s > 0 ? itd : 0; v.dR = s < 0 ? itd : 0;
+    const fc = 20000 / (1 + r / 30) * (c < 0 ? 0.8 : 1);
+    v.airA = Math.exp(-TWO_PI * fc / sr);
+    v.send = (this.soloOn && !this.solo[a]) ? 0 : this.sendGain;
+  }
+  process(outL, outR, send, n) {
+    this.tick(n);
+    if (this.dsp) for (let i = 0; i < this.voices.length; i++) {
+      const v = this.voices[i]; if (!v.active) continue;
+      if (!v.orphan) this.spatial(v); v.render(outL, outR, send, n);
+    }
+    this.t += n;
+  }
+  snapshot() {
+    const s = this.snap; s[0] = this.t / this.sr; let c = 0;
+    for (let a = 0; a < this.n; a++) {
+      const vi = this.voiceOf[a];
+      let lv = 0;
+      if (this.t < this.uttEnd[a]) { lv = 0.08; /* speaking but no free voice: dim */ if (vi >= 0 && this.voices[vi].active && this.voices[vi].agent === a) lv = Math.min(1, 0.2 + this.voices[vi].env * 6); c++; }
+      s[2 + a] = lv;
+    }
+    s[1] = c; return s;
+  }
+  runSim(seconds) { const n = 128, end = this.t + seconds * this.sr; while (this.t < end) { this.tick(n); this.t += n; } }
+}
+CE.Engine = Engine;
+
+// Conversation statistics for the M2 acceptance check (sim only, not real time).
+CE.ConvStats = class {
+  constructor(eng, g) { this.eng = eng; this.g = g; this.iv = []; this.turns = []; this.interruptions = 0; }
+  onUtt(a, kind, s, e) { if (this.eng.ag[a] === this.g) this.iv.push({a, kind, s, e}); }
+  onCut(a, e) { for (let i = this.iv.length - 1; i >= 0; i--) if (this.iv[i].a === a) { this.iv[i].e = Math.min(this.iv[i].e, e); break; } }
+  onTurn(g, a, t) { if (g === this.g) this.turns.push({a, t}); }
+  summary(T) {
+    const sr = this.eng.sr, step = sr / 100, N = Math.floor(T / step), cnt = new Uint8Array(N);
+    const talk = new Map();
+    for (const u of this.iv) {
+      for (let k = Math.floor(u.s / step); k < Math.min(N, Math.ceil(u.e / step)); k++) cnt[k]++;
+      if (u.kind === 1) talk.set(u.a, (talk.get(u.a) || 0) + (Math.min(u.e, T) - u.s));
+    }
+    let one = 0, over = 0, sil = 0; for (let k = 0; k < N; k++) { if (cnt[k] === 0) sil++; else if (cnt[k] === 1) one++; else over++; }
+    // gaps between turns: from the end of the previous holder's last phrase to the next holder's first phrase
+    const gaps = [];
+    const phr = this.iv.filter(u => u.kind === 1).sort((x, y) => x.s - y.s);
+    for (let i = 1; i < this.turns.length; i++) {
+      const prev = this.turns[i - 1], cur = this.turns[i]; if (prev.a === cur.a) continue;
+      let lastEnd = -1; for (const u of phr) if (u.a === prev.a && u.s < cur.t && u.s >= prev.t) lastEnd = Math.max(lastEnd, u.e);
+      if (lastEnd > 0) gaps.push((cur.t - lastEnd) / sr);
+    }
+    const pos = gaps.filter(g => g > 0).sort((a, b) => a - b);
+    let tot = 0; for (const v of talk.values()) tot += v;
+    const shares = [...talk.values()].map(v => v / tot);
+    return {one: one / N, overlap: over / N, silence: sil / N, medianGap: pos.length ? pos[pos.length >> 1] : 0,
+      shares, nTurns: this.turns.length, interruptions: this.interruptions};
+  }
+};
+
+/* ===================== 5. LEVELS OF DETAIL ===================== */
+// M1-M2: every speaking agent gets a near voice from the pool (Engine.speak).
+// Clusters and the babble bed arrive in M3.
+
+/* ===================== 6. SPATIAL / REVERB ===================== */
+// Per-voice placement is Engine.spatial (1/r, air absorption, equal-power pan, ITD).
+// Reverb: an impulse response generated from seeded noise, decaying per band, plus
+// early reflections. Played by a native ConvolverNode (normalize = false). The IR is
+// scaled to unit energy, so a send of 1/rc puts the critical distance at rc metres.
+CE.genIR = function (roomKey, seed, sr) {
+  const room = CE.ROOMS[roomKey] || CE.ROOMS.cafe, rt = room.rt60;
+  const len = Math.floor((rt * 1.7 + room.predelay + 0.35) * sr);
+  const L = new Float32Array(len), R = new Float32Array(len);
+  // Decay factors are calibrated so the 1 kHz octave T20 lands on the room's RT60.
+  const bands = [{lp: 500, k: 1.05, g: 1.0}, {lp: 3000, k: 0.88, g: 0.8}, {lp: 0, k: 0.55, g: 0.45}]; // low / mid / high
+  const pre = Math.floor(room.predelay * sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const out = ch ? R : L, r = new Rng(hash3(seed, CE.STREAM.IR, ch + 1));
+    let lp1 = 0, lp2 = 0;
+    const a1 = Math.exp(-TWO_PI * 500 / sr), a2 = Math.exp(-TWO_PI * 3000 / sr);
+    for (let i = pre; i < len; i++) {
+      const x = r.normal(); lp1 = x + (lp1 - x) * a1; lp2 = x + (lp2 - x) * a2;
+      const lo = lp1, mid = lp2 - lp1, hi = x - lp2, tt = (i - pre) / sr;
+      const fadeIn = Math.min(1, tt / 0.012);
+      out[i] = fadeIn * (bands[0].g * lo * Math.exp(-6.9078 * tt / (rt * bands[0].k)) +
+        bands[1].g * mid * Math.exp(-6.9078 * tt / (rt * bands[1].k)) + bands[2].g * hi * Math.exp(-6.9078 * tt / (rt * bands[2].k)));
+    }
+    // early reflections from the room's walls, floor and ceiling (first order, approximate)
+    const [W, D, H] = room.dims, c = 343;
+    const paths = [W * 0.5, W * 0.7, D * 0.45, D * 0.8, H * 0.9, H * 1.6];
+    for (let k = 0; k < paths.length; k++) {
+      const d = paths[k] * (0.9 + 0.2 * r.next()), dl = pre + Math.floor(d / c * sr);
+      if (dl < len) out[dl] += (r.next() < 0.5 ? -1 : 1) * 2.2 / (1 + d / 4) * (ch === (k & 1) ? 1 : 0.6);
+    }
+    if (room.slap) for (const s of room.slap) { const dl = Math.floor((s + 0.01 * r.next()) * sr); for (let j = 0; j < 40; j++) if (dl + j < len) out[dl + j] += 0.9 * r.normal() * Math.exp(-j / 10); }
+    if (room.facade) for (let m = 1; m <= 4; m++) { const dl = pre + Math.floor(m * 2 * room.facade / c * sr) + r.int(30);
+      if (dl < len) out[dl] += (m & 1 ? 1 : -1) * 2.0 * Math.pow(0.55, m); }
+  }
+  let e = 0; for (let i = 0; i < len; i++) e += L[i] * L[i] + R[i] * R[i];
+  const g = 1 / Math.sqrt(e / 2); for (let i = 0; i < len; i++) { L[i] *= g; R[i] *= g; }
+  return [L, R];
+};
+// RT60 by Schroeder backward integration over the 1 kHz octave band, T20 (-5 to -25 dB) x 3.
+CE.measureRT60 = function (ir, sr) {
+  const f = 1000, q = 1.414, w = TWO_PI * f / sr, al = Math.sin(w) / (2 * q), b0 = al, b2 = -al, a0 = 1 + al, a1 = -2 * Math.cos(w), a2 = 1 - al;
+  const y = new Float64Array(ir.length); let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let p = 0; p < 2; p++) { // two passes for a steeper band
+    for (let i = 0; i < ir.length; i++) { const x = p ? y[i] : ir[i]; const v = (b0 * x + b2 * x2 - a1 * y1 - a2 * y2) / a0; x2 = x1; x1 = x; y2 = y1; y1 = v; y[i] = v; }
+    x1 = x2 = y1 = y2 = 0;
+  }
+  const E = new Float64Array(ir.length); let acc = 0;
+  for (let i = ir.length - 1; i >= 0; i--) { acc += y[i] * y[i]; E[i] = acc; }
+  const db = (i) => 10 * Math.log10(E[i] / E[0] + 1e-30);
+  let i5 = -1, i25 = -1; for (let i = 0; i < ir.length; i++) { const d = db(i); if (i5 < 0 && d <= -5) i5 = i; if (d <= -25) { i25 = i; break; } }
+  // least-squares slope between -5 and -25 dB
+  let sx = 0, sy = 0, sxx = 0, sxy = 0, n = 0;
+  for (let i = i5; i <= i25; i += 8) { const tx = i / sr, d = db(i); sx += tx; sy += d; sxx += tx * tx; sxy += tx * d; n++; }
+  const slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+  return -60 / slope;
+};
+
+/* ===================== 7. NON-SPEECH SOUNDS ===================== */
+// Footsteps, cloth and props arrive in M5.
+
+/* ===================== AUDIO WORKLET ===================== */
+if (typeof registerProcessor === 'function') {
+  class CrowdProcessor extends AudioWorkletProcessor {
+    constructor(opts) {
+      super();
+      const o = (opts && opts.processorOptions) || {};
+      this.eng = new Engine(sampleRate, true);
+      if (o.scene) this.eng.setScene(o.scene);
+      if (o.lab) this.eng.setLab(o.lab);
+      this.live = !!o.live; this.q = 0;
+      this.port.onmessage = (e) => this.eng.message(e.data);
+    }
+    process(inputs, outputs) {
+      const o0 = outputs[0], o1 = outputs[1];
+      this.eng.process(o0[0], o0[1], o1[0], o0[0].length);
+      if (this.live && ++this.q >= 12) { this.q = 0; this.port.postMessage(this.eng.snapshot()); }
+      return true;
+    }
+  }
+  registerProcessor('crowd-engine', CrowdProcessor);
+}
+</script>
+
+<script>
+'use strict';
+const ENGINE_SRC = document.getElementById('engine-src').textContent;
+const CE = new Function(ENGINE_SRC + '\nreturn CE;')();
+const $ = (id) => document.getElementById(id);
+const SR = CE.SR;
+
+/* ===================== 8. RENDERER (MAP) ===================== */
+const Map2D = {
+  cv: null, ctx: null, scale: 30, ox: 0, oy: 0, dpr: 1, levels: null,
+  init() { this.cv = $('map'); this.ctx = this.cv.getContext('2d'); this.resize(); window.addEventListener('resize', () => this.resize()); },
+  resize() {
+    const r = this.cv.getBoundingClientRect(); this.dpr = window.devicePixelRatio || 1;
+    this.cv.width = Math.round(r.width * this.dpr); this.cv.height = Math.round(r.height * this.dpr);
+    this.fit();
+  },
+  fit() {
+    const sc = App.scene; if (!sc) return;
+    const w = this.cv.width / this.dpr, h = this.cv.height / this.dpr, m = 34;
+    this.scale = Math.min((w - 2 * m) / sc.w, (h - 2 * m) / sc.h);
+    this.ox = (w - sc.w * this.scale) / 2; this.oy = (h - sc.h * this.scale) / 2;
+  },
+  toPx(x, y) { return [this.ox + x * this.scale, this.oy + y * this.scale]; },
+  toM(px, py) { return [(px - this.ox) / this.scale, (py - this.oy) / this.scale]; },
+  draw() {
+    const c = this.ctx, sc = App.scene, s = this.scale, d = this.dpr;
+    c.setTransform(d, 0, 0, d, 0, 0);
+    const W = this.cv.width / d, H = this.cv.height / d;
+    c.fillStyle = '#121a16'; c.fillRect(0, 0, W, H);
+    // floor and 1 m grid
+    const [x0, y0] = this.toPx(0, 0);
+    c.fillStyle = '#16201b'; c.fillRect(x0, y0, sc.w * s, sc.h * s);
+    c.strokeStyle = '#1f2b25'; c.lineWidth = 1; c.beginPath();
+    for (let x = 0; x <= sc.w; x++) { const px = Math.round(x0 + x * s) + 0.5; c.moveTo(px, y0); c.lineTo(px, y0 + sc.h * s); }
+    for (let y = 0; y <= sc.h; y++) { const py = Math.round(y0 + y * s) + 0.5; c.moveTo(x0, py); c.lineTo(x0 + sc.w * s, py); }
+    c.stroke();
+    c.strokeStyle = '#2a3830'; c.strokeRect(x0 + 0.5, y0 + 0.5, sc.w * s, sc.h * s);
+    // distance rings around the listener
+    const [lx, ly] = this.toPx(sc.listener.x, sc.listener.y);
+    c.save(); c.beginPath(); c.rect(x0, y0, sc.w * s, sc.h * s); c.clip();
+    c.font = '11px ui-monospace,monospace'; c.fillStyle = '#4b5d52';
+    for (const r of [2, 4, 8, 16]) { c.strokeStyle = '#26352d'; c.setLineDash([3, 4]); c.beginPath(); c.arc(lx, ly, r * s, 0, 2 * Math.PI); c.stroke();
+      c.setLineDash([]); c.fillText(r + ' m', lx + r * s * 0.707 + 3, ly - r * s * 0.707 - 3); }
+    c.restore();
+    // tables (conversation zones)
+    for (const g of sc.groups) {
+      const [gx, gy] = this.toPx(g.x, g.y);
+      c.fillStyle = '#22302a'; c.strokeStyle = App.sel && App.sel.group === g.id ? '#4fa36b' : '#33453b';
+      c.lineWidth = 1.5; c.beginPath(); c.arc(gx, gy, 0.42 * s, 0, 2 * Math.PI); c.fill(); c.stroke();
+    }
+    // agents
+    const lv = this.levels;
+    sc.agents.forEach((a, i) => {
+      const [px, py] = this.toPx(a.x, a.y); const l = lv ? lv[i] || 0 : 0;
+      const rr = Math.max(4, 0.17 * s);
+      if (l > 0) { const gr = c.createRadialGradient(px, py, rr * 0.5, px, py, rr * (2.2 + 2.5 * l));
+        gr.addColorStop(0, `rgba(200,200,180,${0.35 + 0.4 * l})`); gr.addColorStop(1, 'rgba(200,200,180,0)');
+        c.fillStyle = gr; c.beginPath(); c.arc(px, py, rr * (2.2 + 2.5 * l), 0, 2 * Math.PI); c.fill(); }
+      c.fillStyle = l > 0 ? '#e9e9d6' : '#c8c8b4'; c.globalAlpha = l > 0 ? 1 : 0.72;
+      c.beginPath(); c.arc(px, py, rr, 0, 2 * Math.PI); c.fill(); c.globalAlpha = 1;
+      if (App.soloIds.length && !App.soloIds.includes(a.id)) { c.strokeStyle = '#121a16'; c.lineWidth = 2; c.beginPath(); c.moveTo(px - rr, py - rr); c.lineTo(px + rr, py + rr); c.stroke(); }
+      if (App.sel && App.sel.agent === a.id) { c.strokeStyle = '#4fa36b'; c.lineWidth = 2; c.beginPath(); c.arc(px, py, rr + 4, 0, 2 * Math.PI); c.stroke(); }
+    });
+    // listener: a head with a nose pointing up the map
+    c.fillStyle = '#4fa36b'; c.strokeStyle = '#121a16'; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(lx, ly - 15); c.lineTo(lx - 7, ly - 4); c.lineTo(lx + 7, ly - 4); c.closePath(); c.fill();
+    c.beginPath(); c.arc(lx, ly, 9, 0, 2 * Math.PI); c.fill(); c.stroke();
+    c.fillStyle = '#121a16'; c.fillRect(lx - 12, ly - 3, 4, 7); c.fillRect(lx + 8, ly - 3, 4, 7);
+    // scale bar and labels
+    c.fillStyle = '#8a9a90'; c.font = '11px system-ui,sans-serif';
+    c.fillText(`${CE.PRESETS[sc.preset] ? CE.PRESETS[sc.preset].name : 'Scene'} · ${sc.w}×${sc.h} m · ${sc.agents.length} agents · ${(CE.ROOMS[sc.room] || CE.ROOMS.cafe).name}`, x0, y0 - 10);
+    const bx = x0 + sc.w * s - 2 * s; c.fillRect(bx, y0 + sc.h * s + 10, 2 * s, 2); c.fillText('2 m', bx + 2 * s + 5, y0 + sc.h * s + 15);
+  },
+  hit(mx, my) {
+    const sc = App.scene, rA = Math.max(0.35, 9 / this.scale);
+    if (Math.hypot(mx - sc.listener.x, my - sc.listener.y) < Math.max(0.5, 14 / this.scale)) return {kind: 'listener'};
+    let best = null, bd = 1e9;
+    for (const a of sc.agents) { const d = Math.hypot(mx - a.x, my - a.y); if (d < rA && d < bd) { bd = d; best = a; } }
+    if (best) return {kind: 'agent', agent: best};
+    for (const g of sc.groups) if (Math.hypot(mx - g.x, my - g.y) < 0.6) return {kind: 'group', group: g};
+    return null;
+  },
+};
+
+/* ===================== 9. UI ===================== */
+const STORE_KEY = 'crowd-engine.v1.scene';
+// Rebuilds a scene from untrusted JSON (file or storage): known keys only, numbers coerced and
+// clamped, so a bad file cannot break drawing or reach innerHTML as markup.
+function validScene(j) {
+  if (!j || j.version !== 1 || !Array.isArray(j.agents) || !Array.isArray(j.groups)) throw new Error('not a Crowd Engine scene');
+  const num = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
+  const w = num(j.w, 4, 300, 16), h = num(j.h, 4, 300, 10);
+  const sc = {version: 1, preset: CE.PRESETS[j.preset] ? j.preset : 'cafe', seed: Math.round(num(j.seed, 1, 999999, 1)),
+    room: CE.ROOMS[j.room] ? j.room : 'cafe', flavour: CE.FLAVOURS[j.flavour] ? j.flavour : 'continental',
+    mode: j.mode === 'monologue' ? 'monologue' : 'conversation', nearVoices: Math.round(num(j.nearVoices, 8, 32, 24)),
+    femaleShare: num(j.femaleShare, 0, 1, 0.5), w, h,
+    listener: {x: num(j.listener && j.listener.x, 0, w, w / 2), y: num(j.listener && j.listener.y, 0, h, h / 2)}, groups: [], agents: [], nextId: 1};
+  const ids = new Set();
+  for (const a of j.agents.slice(0, CE.MAX_AGENTS)) {
+    const id = Math.round(num(a.id, 1, 1e9, 0)); if (!id || ids.has(id)) continue; ids.add(id);
+    const t = a.traits || {}, d = CE.rollTraits(sc.seed, id, sc.femaleShare);
+    sc.agents.push({id, group: Math.round(num(a.group, 0, 1e9, 0)), x: num(a.x, 0, w, w / 2), y: num(a.y, 0, h, h / 2), traits: {
+      f0: num(t.f0, 70, 400, d.f0), vtl: num(t.vtl, 0.7, 1.3, d.vtl), range: num(t.range, 0.5, 2, d.range), breath: num(t.breath, 0, 1, d.breath),
+      rough: num(t.rough, 0, 1, d.rough), jit: num(t.jit, 0, 0.05, d.jit), talk: num(t.talk, 0.1, 3, d.talk), loud: num(t.loud, -12, 12, d.loud)}});
+  }
+  for (const g of j.groups) {
+    const id = Math.round(num(g.id, 1, 1e9, 0)); if (!id || ids.has(id)) continue; ids.add(id);
+    const members = (Array.isArray(g.members) ? g.members : []).map(Number).filter(m => sc.agents.some(a => a.id === m && a.group === id));
+    if (members.length) sc.groups.push({id, x: num(g.x, 0, w, w / 2), y: num(g.y, 0, h, h / 2), members});
+  }
+  sc.agents = sc.agents.filter(a => sc.groups.some(g => g.id === a.group));
+  sc.nextId = Math.max(0, ...ids) + 1;
+  return sc;
+}
+const App = {
+  scene: null, tool: 'select', sel: null, soloIds: [], ctx: null, node: null, conv: null, master: null, analyser: null,
+  playing: false, labActive: false, tab: 'crowd', drag: null, workletURL: null,
+  init() {
+    this.workletURL = workletURL();
+    let sc = null; try { sc = JSON.parse(localStorage.getItem(STORE_KEY)); } catch (e) { sc = null; }
+    try { this.scene = sc ? validScene(sc) : null; } catch (e) { this.scene = null; }
+    if (!this.scene) this.scene = CE.buildScene('cafe', 1729, 0.5);
+    Map2D.init(); this.buildControls(); this.syncControls(); this.bindMap();
+    requestAnimationFrame(() => this.frame());
+  },
+  save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(this.scene)); } catch (e) { /* storage full or blocked */ } },
+  toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(this._tt); this._tt = setTimeout(() => t.style.display = 'none', 2600); },
+  status(msg) { $('status').textContent = msg; },
+  buildControls() {
+    const pr = $('presets');
+    for (const k in CE.PRESETS) { const b = document.createElement('button'); b.textContent = CE.PRESETS[k].name;
+      b.title = `Load the ${CE.PRESETS[k].name} preset (replaces the scene).`; b.onclick = () => this.loadPreset(k); pr.appendChild(b); }
+    for (const k in CE.ROOMS) { const o = new Option(`${CE.ROOMS[k].name} · ${CE.ROOMS[k].rt60} s`, k); o.title = `RT60 ${CE.ROOMS[k].rt60} s`; $('room').add(o); }
+    for (const id of ['flavour', 'lab-flavour']) for (const k of CE.FLAVOUR_KEYS) $(id).add(new Option(CE.FLAVOURS[k].name, k));
+    document.querySelectorAll('#tools button').forEach(b => b.onclick = () => this.setTool(b.dataset.tool));
+    document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => this.setTab(b.dataset.tab));
+    const slider = (id, fmt, fn) => { const el = $(id), out = $(id + 'v'); const up = () => { if (out) out.textContent = fmt(+el.value); };
+      el.addEventListener('input', () => { up(); fn && fn(+el.value); }); up(); };
+    slider('tablesize', v => v);
+    slider('nearvoices', v => v, v => { this.scene.nearVoices = v; this.save(); this.post({type: 'nearVoices', n: v}); });
+    slider('female', v => v + '%', v => { this.scene.femaleShare = v / 100; this.save(); });
+    slider('master', v => (v > 0 ? '+' : '') + v + ' dB', v => this.setMaster(v));
+    slider('lab-f0', v => v + ' Hz'); slider('lab-vtl', v => v.toFixed(2)); slider('lab-range', v => v.toFixed(2));
+    slider('lab-breath', v => v.toFixed(2)); slider('lab-rough', v => v.toFixed(2)); slider('lab-jit', v => v.toFixed(1) + '%');
+    slider('lab-nsyl', v => v);
+    $('room').onchange = () => { this.scene.room = $('room').value; this.changed(true); };
+    $('flavour').onchange = () => { this.scene.flavour = $('flavour').value; this.changed(true); };
+    $('mode').onchange = () => { this.scene.mode = $('mode').value; this.changed(true); };
+    $('seed').onchange = () => { this.scene.seed = Math.max(1, +$('seed').value | 0); this.changed(true); };
+    $('reroll').onclick = () => { this.scene.seed = 1 + Math.floor(Math.random() * 999998); this.rerollVoices(); };
+    $('rerollvoices').onclick = () => this.rerollVoices();
+    $('savescene').onclick = () => download(new Blob([JSON.stringify(this.scene, null, 1)], {type: 'application/json'}), `crowd_${this.scene.preset}_s${this.scene.seed}.json`);
+    $('loadscene').onclick = () => $('scenefile').click();
+    $('scenefile').onchange = async (e) => { const f = e.target.files[0]; if (!f) return;
+      try { const sc = JSON.parse(await f.text()); if (sc.version !== 1 || !Array.isArray(sc.agents)) throw new Error('not a Crowd Engine scene');
+        this.scene = validScene(sc); this.sel = null; this.soloIds = []; Map2D.fit(); this.syncControls(); this.changed(true); this.toast('Scene loaded.'); }
+      catch (err) { this.toast('Could not load scene: ' + err.message); } e.target.value = ''; };
+    $('playbtn').onclick = () => this.togglePlay();
+    $('export').onclick = () => this.exportTake();
+    $('lab-play').onclick = () => this.labPlay(false, false);
+    $('lab-q').onclick = () => this.labPlay(true, false);
+    $('lab-loop').onclick = () => this.labPlay(false, true);
+    $('lab-stop').onclick = () => this.labStop();
+    $('lab-reroll').onclick = () => { $('lab-seed').value = 1 + Math.floor(Math.random() * 999998); this.labPlay(false, false); };
+    $('lab-clip').onclick = () => this.labClip();
+    $('testpack').onclick = () => this.testPack();
+    window.addEventListener('keydown', (e) => {
+      if (e.code !== 'Space') return;
+      const el = document.activeElement, tag = el.tagName, type = el.type;
+      if (tag === 'BUTTON' || tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && type !== 'range')) return;
+      e.preventDefault(); if (!e.repeat) this.togglePlay();
+    });
+  },
+  syncControls() {
+    const sc = this.scene;
+    $('room').value = sc.room; $('flavour').value = sc.flavour; $('mode').value = sc.mode || 'conversation'; $('seed').value = sc.seed;
+    $('nearvoices').value = sc.nearVoices; $('nearvoicesv').textContent = sc.nearVoices;
+    $('female').value = Math.round((sc.femaleShare ?? 0.5) * 100); $('femalev').textContent = $('female').value + '%';
+    $('lab-flavour').value = sc.flavour;
+    this.inspector();
+  },
+  setTool(t) { this.tool = t; document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+    $('maphint').textContent = {select: 'Click an agent to inspect it. Drag agents, tables or the listener.', table: 'Click to add a table.',
+      delete: 'Click a table or agent to delete its table.', listener: 'Click to place the listener.'}[t]; },
+  setTab(t) {
+    this.tab = t; document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+    $('tab-crowd').hidden = t !== 'crowd'; $('tab-lab').hidden = t !== 'lab';
+    if (t === 'crowd' && this.labActive) { this.labActive = false; this.sendScene(); }
+  },
+  rerollVoices() {
+    const sc = this.scene; for (const a of sc.agents) a.traits = CE.rollTraits(sc.seed, a.id, sc.femaleShare ?? 0.5);
+    $('seed').value = sc.seed; this.changed(true); this.toast('Voices re-rolled.');
+  },
+  loadPreset(k) {
+    this.scene = CE.buildScene(k, this.scene.seed, this.scene.femaleShare ?? 0.5); this.sel = null; this.soloIds = [];
+    Map2D.fit(); this.syncControls(); this.changed(true); this.toast(CE.PRESETS[k].name + ' loaded.');
+  },
+  changed(structural) { this.save(); this.inspector(); if (structural) this.sendScene(); },
+  post(m) { if (this.node) this.node.port.postMessage(m); },
+  sendScene() { if (!this.node) return; this.labActive = false; this.post({type: 'scene', scene: this.scene});
+    this.post({type: 'solo', ids: this.soloIds}); this.loadIR(); },
+  ensureAudio() {
+    if (!this._audio) this._audio = this.startAudio().catch((e) => { this._audio = null;
+      this.toast('Audio could not start: ' + e.message); this.status('Audio failed to start.'); throw e; });
+    return this._audio;
+  },
+  async startAudio() {
+    if (!window.AudioWorkletNode) throw new Error('this browser has no AudioWorklet. Use a current Chrome, Edge or Firefox.');
+    const ctx = new AudioContext({sampleRate: SR, latencyHint: 'playback'});
+    try { await ctx.audioWorklet.addModule(this.workletURL); } catch (e) { ctx.close(); throw new Error('the audio engine did not load (' + e.message + ')'); }
+    this.ctx = ctx;
+    this.master = ctx.createGain(); this.setMaster(+$('master').value);
+    const clip = ctx.createWaveShaper(); const curve = new Float32Array(1024);
+    // Unity gain below -2 dBFS, soft knee above: preview matches export level. Preview only.
+    for (let i = 0; i < 1024; i++) { const x = (i / 511.5 - 1) * 2, ax = Math.abs(x), k = 0.8;
+      curve[i] = Math.sign(x) * (ax <= k ? ax : k + (1 - k) * Math.tanh((ax - k) / (1 - k))); }
+    clip.curve = curve; clip.oversample = '2x';
+    this.analyser = ctx.createChannelSplitter(2);
+    this.anL = ctx.createAnalyser(); this.anR = ctx.createAnalyser(); this.anL.fftSize = this.anR.fftSize = 2048;
+    this.conv = ctx.createConvolver(); this.conv.normalize = false;
+    this.master.connect(clip); clip.connect(ctx.destination); clip.connect(this.analyser);
+    this.analyser.connect(this.anL, 0); this.analyser.connect(this.anR, 1);
+    this.conv.connect(this.master);
+    this.node = new AudioWorkletNode(ctx, 'crowd-engine', {numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [2, 1],
+      processorOptions: {scene: this.scene, live: true}});
+    this.node.connect(this.master, 0); this.node.connect(this.conv, 1);
+    this.node.port.onmessage = (e) => { this.lastSnap = e.data; }; // [time, speaking count, level per agent...]
+    this.loadIR();
+    this.post({type: 'solo', ids: this.soloIds});
+  },
+  loadIR() { if (!this.ctx) return; const [L, R] = CE.genIR(this.scene.room, this.scene.seed, SR);
+    const b = this.ctx.createBuffer(2, L.length, SR); b.copyToChannel(L, 0); b.copyToChannel(R, 1); this.conv.buffer = b; },
+  setMaster(db) { if (this.master) this.master.gain.value = Math.pow(10, db / 20); },
+  async togglePlay() {
+    try { await this.ensureAudio(); } catch (e) { return; }
+    if (this.playing) { await this.ctx.suspend(); this.playing = false; }
+    else { if (this.tab === 'lab' && !this.labActive) this.setTab('crowd'); await this.ctx.resume(); this.playing = true; }
+    $('playbtn').textContent = this.playing ? '■ Stop' : '▶ Play'; $('playbtn').classList.toggle('on', this.playing);
+    this.status(this.playing ? (this.labActive ? 'Playing: Voice Lab' : 'Playing: scene') : 'Stopped.');
+  },
+  labOpts(question, continuous) {
+    return {traits: {f0: +$('lab-f0').value, vtl: +$('lab-vtl').value, range: +$('lab-range').value, breath: +$('lab-breath').value,
+      rough: +$('lab-rough').value, jit: +$('lab-jit').value / 100}, flavour: $('lab-flavour').value, seed: +$('lab-seed').value | 0,
+      nSyl: +$('lab-nsyl').value, question, continuous};
+  },
+  async labPlay(question, continuous) {
+    try { await this.ensureAudio(); } catch (e) { return; }
+    this.labActive = true; this.post({type: 'lab', lab: this.labOpts(question, continuous)});
+    if (!this.playing) await this.togglePlay();
+    this.status('Playing: Voice Lab' + (continuous ? ' (talking on)' : ''));
+    $('lab-loop').classList.toggle('on', continuous);
+  },
+  async labStop() { $('lab-loop').classList.remove('on');
+    if (this.playing) await this.togglePlay();
+    if (this.labActive) this.sendScene(); this.labActive = false; this.status('Stopped.'); },
+  async labClip() {
+    const o = this.labOpts(false, true);
+    const [L, R] = await renderOffline({lab: o}, 4);
+    download(wavBlob([L, R]), `voicelab_${o.flavour}_s${o.seed}.wav`);
+  },
+  inspector() {
+    const el = $('inspector'), sc = this.scene;
+    const a = this.sel && this.sel.agent != null ? sc.agents.find(x => x.id === this.sel.agent) : null;
+    const g = this.sel ? sc.groups.find(x => x.id === this.sel.group) : null;
+    if (!a && !g) { el.className = 'muted'; el.innerHTML = 'Select an agent on the map.' + (this.soloIds.length ? ' <button id="clrsolo">Clear solo</button>' : ''); if ($('clrsolo')) $('clrsolo').onclick = () => this.setSolo([]); return; }
+    el.className = '';
+    const t = a ? a.traits : null;
+    const dist = a ? Math.hypot(a.x - sc.listener.x, a.y - sc.listener.y).toFixed(1) : '';
+    el.innerHTML = (a ? `<div class="kv"><span>Agent</span><span>#${a.id}</span><span>Table</span><span>#${a.group} (${g ? g.members.length : 0} people)</span>
+      <span>Distance</span><span>${dist} m</span><span>Register</span><span>${t.f0} Hz</span><span>Tract length</span><span>${t.vtl}</span>
+      <span>Pitch range</span><span>${t.range}</span><span>Breathiness</span><span>${t.breath}</span><span>Roughness</span><span>${t.rough}</span>
+      <span>Jitter</span><span>${(t.jit * 100).toFixed(2)}%</span><span>Talkativeness</span><span>${t.talk}</span><span>Loudness</span><span>${t.loud} dB</span>
+      <span>State</span><span id="insp-state">–</span></div>` : `<div class="kv"><span>Table</span><span>#${g.id}</span><span>People</span><span>${g.members.length}</span></div>`) +
+      `<div class="btns" style="margin-top:8px">${a ? '<button id="soloa" title="Hear only this agent.">Solo agent</button>' : ''}
+       <button id="solog" title="Hear only this table.">Solo table</button><button id="clrsolo" title="Hear everyone.">Clear solo</button></div>`;
+    if ($('soloa')) $('soloa').onclick = () => this.setSolo([a.id]);
+    $('solog').onclick = () => this.setSolo(g.members.slice());
+    $('clrsolo').onclick = () => this.setSolo([]);
+  },
+  setSolo(ids) { this.soloIds = ids; this.post({type: 'solo', ids}); this.inspector(); },
+  bindMap() {
+    const cv = Map2D.cv;
+    const pos = (e) => { const r = cv.getBoundingClientRect(); return Map2D.toM(e.clientX - r.left, e.clientY - r.top); };
+    const clampG = (v, max) => Math.max(1.0, Math.min(max - 1.0, v)); // table centre: seats stay inside
+    const clampX = (x) => Math.max(0.2, Math.min(this.scene.w - 0.2, x)), clampY = (y) => Math.max(0.2, Math.min(this.scene.h - 0.2, y));
+    cv.addEventListener('pointerdown', (e) => {
+      const [mx, my] = pos(e), sc = this.scene, h = Map2D.hit(mx, my);
+      if (this.tool === 'listener') { sc.listener = {x: clampX(mx), y: clampY(my)}; this.post({type: 'listener', ...sc.listener}); this.changed(false); this.drag = {kind: 'listener'}; cv.setPointerCapture(e.pointerId); return; }
+      if (this.tool === 'table') { if (mx < 0 || my < 0 || mx > sc.w || my > sc.h) return;
+        const gid = CE.addTable(sc, +clampG(mx, sc.w).toFixed(2), +clampG(my, sc.h).toFixed(2), +$('tablesize').value); this.sel = {group: gid}; this.changed(true); return; }
+      if (this.tool === 'delete') { const gid = h && (h.kind === 'agent' ? h.agent.group : h.kind === 'group' ? h.group.id : null);
+        if (gid != null) { sc.groups = sc.groups.filter(g => g.id !== gid); sc.agents = sc.agents.filter(a => a.group !== gid); this.sel = null;
+          this.soloIds = this.soloIds.filter(id => sc.agents.some(a => a.id === id)); this.changed(true); } return; }
+      if (!h) { this.sel = null; this.inspector(); return; }
+      if (h.kind === 'listener') this.drag = {kind: 'listener'};
+      else if (h.kind === 'agent') { this.sel = {agent: h.agent.id, group: h.agent.group}; this.drag = {kind: 'agent', a: h.agent, dx: h.agent.x - mx, dy: h.agent.y - my}; }
+      else { this.sel = {group: h.group.id}; this.drag = {kind: 'group', g: h.group, x: mx, y: my}; }
+      this.inspector(); cv.setPointerCapture(e.pointerId);
+    });
+    cv.addEventListener('pointermove', (e) => {
+      if (!this.drag) { const [mx, my] = pos(e), h = Map2D.hit(mx, my); cv.style.cursor = this.tool === 'select' && h ? 'grab' : this.tool === 'select' ? 'default' : 'crosshair'; return; }
+      const [mx, my] = pos(e), sc = this.scene, d = this.drag;
+      if (d.kind === 'listener') { sc.listener = {x: clampX(mx), y: clampY(my)}; this.post({type: 'listener', ...sc.listener}); }
+      else if (d.kind === 'agent') { d.a.x = +clampX(mx + d.dx).toFixed(2); d.a.y = +clampY(my + d.dy).toFixed(2); this.post({type: 'pos', list: [d.a.id, d.a.x, d.a.y]}); }
+      else { const ddx = clampG(d.g.x + mx - d.x, sc.w) - d.g.x, ddy = clampG(d.g.y + my - d.y, sc.h) - d.g.y; d.x = mx; d.y = my; d.g.x += ddx; d.g.y += ddy; const list = [];
+        for (const a of sc.agents) if (a.group === d.g.id) { a.x = +(a.x + ddx).toFixed(2); a.y = +(a.y + ddy).toFixed(2); list.push(a.id, a.x, a.y); }
+        this.post({type: 'pos', list}); }
+    });
+    const end = () => { if (this.drag) { this.drag = null; if (this.scene.groups) this.scene.groups.forEach(g => { g.x = +g.x.toFixed(2); g.y = +g.y.toFixed(2); }); this.changed(false); } };
+    cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+    this.setTool('select');
+  },
+  frame() {
+    Map2D.draw();
+    if (this.lastSnap && this.playing) {
+      const t = this.lastSnap[0]; $('clock').textContent = `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
+      $('voicecount').textContent = `${this.lastSnap[1] | 0} speaking`;
+      if (this.sel && this.sel.agent != null && $('insp-state')) { const i = this.scene.agents.findIndex(a => a.id === this.sel.agent);
+        $('insp-state').textContent = this.labActive ? 'Voice Lab active' : (this.lastSnap[2 + i] > 0 ? 'speaking' : 'listening'); }
+    }
+    if (this.labActive) Map2D.levels = null; else if (!this.playing) Map2D.levels = null; else Map2D.levels = this.lastSnap ? this.lastSnap.subarray(2) : null;
+    this.drawMeter();
+    requestAnimationFrame(() => this.frame());
+  },
+  drawMeter() {
+    const cv = $('meter'), c = cv.getContext('2d'), W = cv.width, H = cv.height;
+    c.fillStyle = '#151e1a'; c.fillRect(0, 0, W, H);
+    const db2x = (db) => Math.max(0, Math.min(1, (db + 60) / 60)) * W;
+    c.fillStyle = '#2a3830'; c.font = '16px ui-monospace,monospace';
+    for (const d of [-48, -36, -24, -12, -6, 0]) { const x = db2x(d); c.fillRect(x, 0, 1, H); }
+    if (!this.anL || !this.playing) { c.fillStyle = '#8a9a90'; c.fillText('−60 … 0 dBFS', 8, H / 2 + 6); return; }
+    const buf = this._mb || (this._mb = new Float32Array(2048));
+    [this.anL, this.anR].forEach((an, k) => {
+      an.getFloatTimeDomainData(buf); let pk = 0, ss = 0; for (let i = 0; i < buf.length; i++) { const v = Math.abs(buf[i]); if (v > pk) pk = v; ss += v * v; }
+      const rms = Math.sqrt(ss / buf.length), y = 6 + k * (H / 2 - 2), h = H / 2 - 12;
+      const pdb = 20 * Math.log10(pk + 1e-9), rdb = 20 * Math.log10(rms + 1e-9);
+      c.fillStyle = '#3d8456'; c.fillRect(0, y, db2x(rdb), h);
+      c.fillStyle = pdb > -1 ? '#e0603c' : '#5cc07a'; c.fillRect(db2x(pdb) - 3, y, 3, h);
+    });
+  },
+  async exportTake() {
+    const len = Math.max(2, Math.min(600, +$('takelen').value || 30)); const btn = $('export'); btn.disabled = true;
+    const bar = $('progress').firstElementChild; bar.style.width = '0%';
+    const t0 = performance.now();
+    try {
+      const [L, R] = await renderOffline({scene: this.scene, room: this.scene.room}, len, (p) => bar.style.width = (p * 100).toFixed(0) + '%');
+      const sec = (performance.now() - t0) / 1000;
+      const g = Math.pow(10, +$('master').value / 20); let pk = 0;
+      for (let i = 0; i < L.length; i++) { L[i] *= g; R[i] *= g; pk = Math.max(pk, Math.abs(L[i]), Math.abs(R[i])); }
+      download(wavBlob([L, R]), `${this.scene.preset}_s${this.scene.seed}_${len}s_mix.wav`);
+      const pdb = 20 * Math.log10(pk + 1e-12);
+      $('exportinfo').textContent = `Rendered ${len} s in ${sec.toFixed(1)} s (${(len / sec).toFixed(1)}× real time). Peak ${pdb.toFixed(1)} dBFS.` +
+        (pk > 1 ? ' CLIPPED: lower the master level and render again.' : '');
+      if (pk > 1) this.toast('The take clipped. Lower the master level and render again.');
+      bar.style.width = '100%';
+    } catch (e) { this.toast('Render failed: ' + e.message); }
+    btn.disabled = false;
+  },
+  async testPack() {
+    const btn = $('testpack'); btn.disabled = true; this.toast('Rendering the listening-test pack…');
+    try { const zip = await buildTestPack((m) => this.status(m)); download(zip, 'crowd_engine_listening_tests_M1_M2.zip'); this.status('Listening-test pack downloaded.'); }
+    catch (e) { this.toast('Test pack failed: ' + e.message); }
+    btn.disabled = false;
+  },
+};
+
+// A page opened from file:// has an opaque ("null") origin, and Chrome refuses to load a
+// worklet from a blob:null URL. A data: URL loads in both cases; a Blob URL is used over http(s).
+function workletURL() {
+  if (location.protocol === 'file:') return 'data:text/javascript;charset=utf-8,' + encodeURIComponent(ENGINE_SRC);
+  return URL.createObjectURL(new Blob([ENGINE_SRC], {type: 'text/javascript'}));
+}
+
+/* ===================== 10. EXPORT ===================== */
+// Offline render through the same worklet code: same seed and scene, same samples.
+async function renderOffline(opts, seconds, onProgress) {
+  const n = Math.round(seconds * SR);
+  const ctx = new OfflineAudioContext({numberOfChannels: 2, length: n, sampleRate: SR});
+  await ctx.audioWorklet.addModule(App.workletURL || workletURL());
+  const node = new AudioWorkletNode(ctx, 'crowd-engine', {numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [2, 1],
+    processorOptions: {scene: opts.scene, lab: opts.lab}});
+  node.connect(ctx.destination, 0);
+  if (opts.room && opts.scene) {
+    const conv = ctx.createConvolver(); conv.normalize = false;
+    const [L, R] = CE.genIR(opts.room, opts.scene.seed, SR); const b = ctx.createBuffer(2, L.length, SR);
+    b.copyToChannel(L, 0); b.copyToChannel(R, 1); conv.buffer = b; node.connect(conv, 1); conv.connect(ctx.destination);
+  }
+  if (onProgress) { const step = Math.max(1, Math.floor(seconds / 20)); for (let s = step; s < seconds; s += step)
+    ctx.suspend(s).then(() => { onProgress(s / seconds); ctx.resume(); }); }
+  const buf = await ctx.startRendering();
+  return [buf.getChannelData(0), buf.getChannelData(1)];
+}
+function wavBlob(chans) { // 24-bit PCM
+  const n = chans[0].length, nc = chans.length, ba = 3 * nc, data = new Uint8Array(44 + n * ba), dv = new DataView(data.buffer);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) data[o + i] = s.charCodeAt(i); };
+  str(0, 'RIFF'); dv.setUint32(4, 36 + n * ba, true); str(8, 'WAVE'); str(12, 'fmt '); dv.setUint32(16, 16, true);
+  dv.setUint16(20, 1, true); dv.setUint16(22, nc, true); dv.setUint32(24, SR, true); dv.setUint32(28, SR * ba, true);
+  dv.setUint16(32, ba, true); dv.setUint16(34, 24, true); str(36, 'data'); dv.setUint32(40, n * ba, true);
+  let o = 44;
+  for (let i = 0; i < n; i++) for (let c = 0; c < nc; c++) {
+    let v = Math.round(Math.max(-1, Math.min(1, chans[c][i])) * 8388607); if (v < 0) v += 16777216;
+    data[o++] = v & 255; data[o++] = (v >> 8) & 255; data[o++] = (v >> 16) & 255;
+  }
+  return new Blob([data], {type: 'audio/wav'});
+}
+// Store-only ZIP (no compression) with CRC32.
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u8) { let c = 0xffffffff; for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+async function zipBlob(files) {
+  const parts = [], central = []; let off = 0;
+  for (const f of files) {
+    const data = f.data instanceof Blob ? new Uint8Array(await f.data.arrayBuffer()) : new TextEncoder().encode(f.data);
+    const name = new TextEncoder().encode(f.name), crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30)); h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint32(14, crc, true);
+    h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, name.length, true);
+    parts.push(h.buffer, name, data);
+    const c = new DataView(new ArrayBuffer(46)); c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true);
+    c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, name.length, true);
+    c.setUint32(42, off, true); central.push(c.buffer, name);
+    off += 30 + name.length + data.length;
+  }
+  const csize = central.reduce((s, p) => s + p.byteLength, 0);
+  const e = new DataView(new ArrayBuffer(22)); e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+  e.setUint32(12, csize, true); e.setUint32(16, off, true);
+  return new Blob([...parts, ...central, e.buffer], {type: 'application/zip'});
+}
+function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); }
+function peakNorm(chs, target) { let pk = 0; for (const c of chs) for (let i = 0; i < c.length; i++) pk = Math.max(pk, Math.abs(c[i]));
+  if (pk > target) { const g = target / pk; for (const c of chs) for (let i = 0; i < c.length; i++) c[i] *= g; } return pk; }
+
+// Listening-test pack for the [L] criteria of M1 and M2 (procedures from SPEC.md §4).
+const LAB_REGISTERS = [
+  {name: 'low male', f0: 98, vtl: 1.12, range: 0.9, breath: 0.15, rough: 0.2, jit: 0.010},
+  {name: 'mid male', f0: 125, vtl: 1.02, range: 1.0, breath: 0.2, rough: 0.12, jit: 0.009},
+  {name: 'low female', f0: 180, vtl: 0.92, range: 1.05, breath: 0.3, rough: 0.08, jit: 0.008},
+  {name: 'high female', f0: 225, vtl: 0.85, range: 1.15, breath: 0.35, rough: 0.05, jit: 0.008},
+  {name: 'mid female', f0: 200, vtl: 0.88, range: 1.0, breath: 0.25, rough: 0.1, jit: 0.009},
+];
+CE.listeningPlan = function () {
+  const clips = []; const r = new CE.Rng(CE.hash3(4242, CE.STREAM.SHUFFLE, 1));
+  CE.FLAVOUR_KEYS.forEach((fl, fi) => { for (let s = 0; s < 5; s++) clips.push({flavour: fl, seed: 101 + s * 17 + fi * 3, reg: LAB_REGISTERS[(s + fi) % 5]}); });
+  for (let i = clips.length - 1; i > 0; i--) { const j = r.int(i + 1); [clips[i], clips[j]] = [clips[j], clips[i]]; }
+  return clips;
+};
+async function buildTestPack(onStatus) {
+  const files = [], clips = CE.listeningPlan(); let key = 'clip,flavour,seed,register\n';
+  for (let i = 0; i < clips.length; i++) {
+    const c = clips[i], name = `M1_unintelligibility/clip${String(i + 1).padStart(2, '0')}.wav`;
+    onStatus && onStatus(`Rendering M1 clip ${i + 1} of ${clips.length}…`);
+    const [L, R] = await renderOffline({lab: {traits: c.reg, flavour: c.flavour, seed: c.seed, continuous: true}}, 4);
+    peakNorm([L, R], 0.89); files.push({name, data: wavBlob([L, R])});
+    key += `clip${String(i + 1).padStart(2, '0')},${c.flavour},${c.seed},${c.reg.name}\n`;
+  }
+  files.push({name: 'M1_unintelligibility/KEY_do_not_open_until_done.csv', data: key});
+  files.push({name: 'M1_unintelligibility/INSTRUCTIONS.txt', data:
+`M1 listening tests (Crowd Engine). Use headphones. Each listener works alone.
+
+1. Unintelligibility. Play each clip twice, in order. Write down any word you think you heard,
+   with the clip number. Pass: no word is reported by 2 or more listeners on the same clip, and
+   each listener reports at most 2 words in the whole set. Send every reported word back: it is
+   added to the blocklist.
+2. Speech-likeness. Rate each clip from 1 ("machine noise") to 5 ("a person talking in a
+   language I don't know"). Pass: mean >= 3.5, and no flavour's mean below 3.0 (see the key).
+`});
+  // M2 A/B: one table of four heard from 6 m in the café. A = turn-taking, B = monologues.
+  const base = CE.buildScene('table4', 2024, 0.5);
+  const A = JSON.parse(JSON.stringify(base)); A.mode = 'conversation';
+  const B = JSON.parse(JSON.stringify(base)); B.mode = 'monologue';
+  onStatus && onStatus('Rendering M2 clip A…'); const ra = await renderOffline({scene: A, room: 'cafe'}, 30);
+  onStatus && onStatus('Rendering M2 clip B…'); const rb = await renderOffline({scene: B, room: 'cafe'}, 30);
+  const pk = Math.max(peakNorm(ra, 10), peakNorm(rb, 10)); const g = pk > 0.89 ? 0.89 / pk : 1;
+  for (const c of [...ra, ...rb]) for (let i = 0; i < c.length; i++) c[i] *= g;
+  const flip = (new CE.Rng(99)).next() < 0.5;
+  files.push({name: 'M2_conversation/clip_X.wav', data: wavBlob(flip ? rb : ra)});
+  files.push({name: 'M2_conversation/clip_Y.wav', data: wavBlob(flip ? ra : rb)});
+  files.push({name: 'M2_conversation/KEY_do_not_open_until_done.txt', data: `clip_X = ${flip ? 'B (monologues)' : 'A (turn-taking)'}\nclip_Y = ${flip ? 'A (turn-taking)' : 'B (monologues)'}\n`});
+  files.push({name: 'M2_conversation/INSTRUCTIONS.txt', data:
+`M2 conversation test (Crowd Engine). Headphones. Each listener alone.
+Both clips are a table of four people heard from 6 m in a café.
+1. Listen to clip_X and clip_Y (either order, as often as you like).
+2. Choose which one sounds like a real conversation.
+3. Rate each clip's naturalness from 1 to 5.
+Pass: at least 2 of 3 listeners choose the turn-taking clip (see key), and its mean naturalness >= 3.5.
+`});
+  return zipBlob(files);
+}
+
+/* ===================== SELF-TEST (#selftest) ===================== */
+// Machine-checkable acceptance criteria for M1-M2 (SPEC.md §4). Results also land in
+// window.__selftest for headless runs.
+async function selfTest() {
+  const box = $('selftest'); box.style.display = 'block';
+  const rows = []; const out = {done: false, results: rows};
+  window.__selftest = out;
+  const show = () => { box.innerHTML = `<h2 style="font-size:14px;color:#e6ece8">Crowd Engine self-test — M1 and M2 machine-checkable criteria</h2>
+    <table><tr><th>Criterion</th><th>Result</th><th>Detail</th></tr>${rows.map(r => `<tr><td>${r.name}</td><td class="${r.status}">${r.status.toUpperCase()}</td><td>${r.detail}</td></tr>`).join('')}</table>
+    <p class="muted">${out.done ? 'Done.' : 'Running…'} Listening criteria [L] are not machine-checkable: use Voice Lab → Listening test pack.</p>`; };
+  const add = (name, ok, detail) => { rows.push({name, status: ok === null ? 'info' : ok ? 'pass' : 'fail', detail}); show(); };
+  const tick = () => new Promise(r => setTimeout(r, 0));
+  show();
+  // M1: blocklist (exhaustive re-scan of every window, plus held-out words)
+  {
+    const pb = new CE.PhraseBuf(); let total = 0, hits = 0, held = 0, rer = 0; const t0 = performance.now(); const found = new Set();
+    const chk = independentChecker();
+    for (const fk of CE.FLAVOUR_KEYS) {
+      const rng = new CE.Rng(CE.hash3(7, 11, fk.length)); let n = 0;
+      while (n < 100000) { rer += CE.genPhrase(pb, rng, CE.FLAVOURS[fk], 10);
+        const w = chk(CE.phraseText(pb)); if (w) { hits++; found.add(w); }
+        for (let k = 0; k < pb.n; k++) if (CE.hitsHeld(pb, k)) held++; n += pb.n; }
+      total += n; await tick();
+    }
+    add('M1 · 100,000 syllables per flavour contain no blocklisted word in any window', hits === 0,
+      `${total.toLocaleString()} syllables re-scanned by an independent string checker: ${hits} phrases with matches${found.size ? ' (' + [...found].slice(0, 8).join(', ') + ')' : ''}. ` +
+      `Blocklist ${CE.TIER_A.length} + ${CE.TIER_B.length} words (${CE.BLOCK_SIZE()} keys). ${(rer / total * 100).toFixed(0)}% of syllables re-rolled. ${(performance.now() - t0).toFixed(0)} ms`);
+    add('M1 · held-out real words (not in the filter) per 1,000 syllables', null,
+      `${(held / total * 1000).toFixed(2)} per 1,000 (${held} of ${CE.HELD_OUT.length} held-out words' windows). Informational: shows the rate for words the filter does not know.`);
+  }
+  // M1: determinism
+  const labO = {traits: LAB_REGISTERS[1], flavour: 'continental', seed: 31, continuous: true};
+  const [a1] = await renderOffline({lab: labO}, 4), [a2] = await renderOffline({lab: labO}, 4);
+  let same = a1.length === a2.length; for (let i = 0; same && i < a1.length; i++) if (a1[i] !== a2[i]) same = false;
+  add('M1 · same seed renders bit-identical audio twice', same, `${a1.length} samples compared`);
+  {
+    const sc = CE.buildScene('cafe', 77, 0.5); const [c1] = await renderOffline({scene: sc, room: 'cafe'}, 6), [c2] = await renderOffline({scene: sc, room: 'cafe'}, 6);
+    let ok = true; for (let i = 0; ok && i < c1.length; i++) if (c1[i] !== c2[i]) ok = false;
+    add('M1/M2 · same seed and scene render a bit-identical crowd with reverb', ok, `café, 20 agents, 6 s, ${c1.length} samples compared`);
+  }
+  // M1: sanity of output
+  {
+    let nan = 0, over = 0, sum = 0; for (let i = 0; i < a1.length; i++) { const v = a1[i]; if (!Number.isFinite(v)) nan++; if (Math.abs(v) > 1) over++; sum += v; }
+    const dc = 20 * Math.log10(Math.abs(sum / a1.length) + 1e-12);
+    add('M1 · no NaN, no |x| > 1, DC below −50 dBFS', nan === 0 && over === 0 && dc < -50, `NaN ${nan}, over ${over}, DC ${dc.toFixed(1)} dBFS`);
+  }
+  // M1: melody, measured on rendered audio with a pitch tracker
+  {
+    let declOK = 0, qOK = 0; const N = 10, notes = [];
+    for (let s = 0; s < N; s++) {
+      for (const q of [false, true]) {
+        const o = {traits: LAB_REGISTERS[1], flavour: 'continental', seed: 500 + s, nSyl: 8, question: q, continuous: false};
+        const eng = new CE.Engine(SR, false); eng.setLab(o); eng.runSim(0.03);
+        const P = CE.plan, start = Math.ceil(0.02 * SR / 128) * 128; // the phrase starts on the first tick after 20 ms
+        const mids = Array.from(P.sylMid.slice(0, P.nSyl)), str = Array.from(P.sylStress.slice(0, P.nSyl)), ends = Array.from(P.sylVEnd.slice(0, P.nSyl));
+        const [x] = await renderOffline({lab: o}, (start + P.dur) / SR + 0.3);
+        const f0At = (t) => trackF0(x, Math.round(start + t), SR);
+        if (!q) {
+          const si = str.map((v, i) => v ? i : -1).filter(i => i >= 0); const f1 = f0At(mids[si[0]]), f2 = f0At(mids[si[si.length - 1]]);
+          const drop = 1 - f2 / f1; if (si.length >= 2 && drop >= 0.08) declOK++; notes.push(`s${500 + s} drop ${(drop * 100).toFixed(0)}%`);
+        } else {
+          const n = mids.length, endT = ends[n - 1] - 0.02 * SR, prev = f0At(mids[n - 2]), fin = f0At(endT); // 20 ms before the final vowel ends
+          const rise = fin / prev - 1; if (rise >= 0.15) qOK++; notes.push(`q${500 + s} rise ${(rise * 100).toFixed(0)}%`);
+        }
+      }
+      await tick();
+    }
+    add('M1 · declination: last stressed syllable ≥ 8% below the first (measured F0)', declOK === N, `${declOK}/${N} statements pass. ${notes.filter(n => n[0] === 's').join(', ')}`);
+    add('M1 · questions end ≥ 15% above the preceding syllable (measured F0)', qOK === N, `${qOK}/${N} questions pass. ${notes.filter(n => n[0] === 'q').join(', ')}`);
+  }
+  // M2: turn-taking statistics, 4-agent table, 120 s, five seeds
+  {
+    const ranges = {one: [0.55, 0.80], overlap: [0.05, 0.20], silence: [0.10, 0.30], medianGap: [0.10, 0.35]};
+    const lines = []; let allOK = true;
+    for (const seed of [11, 22, 33, 44, 55]) {
+      const sc = CE.buildScene('table4', seed, 0.5); const eng = new CE.Engine(SR, false);
+      eng.stats = new CE.ConvStats(eng, 0); eng.setScene(sc); eng.runSim(120);
+      const s = eng.stats.summary(120 * SR);
+      const ok = s.one >= ranges.one[0] && s.one <= ranges.one[1] && s.overlap >= ranges.overlap[0] && s.overlap <= ranges.overlap[1] &&
+        s.silence >= ranges.silence[0] && s.silence <= ranges.silence[1] && s.medianGap >= ranges.medianGap[0] && s.medianGap <= ranges.medianGap[1] &&
+        s.shares.length === 4 && s.shares.every(v => v >= 0.10 && v <= 0.45);
+      allOK = allOK && ok;
+      lines.push(`seed ${seed}: one ${(s.one * 100).toFixed(0)}%, overlap ${(s.overlap * 100).toFixed(0)}%, silence ${(s.silence * 100).toFixed(0)}%, gap ${(s.medianGap * 1000).toFixed(0)} ms, shares ${s.shares.map(v => (v * 100).toFixed(0)).join('/')}% ${ok ? '✓' : '✗'}`);
+    }
+    add('M2 · 4-agent table turn-taking statistics in range (5 seeds × 120 s)', allOK, lines.join('<br>'));
+  }
+  // M2: render speed, 20 agents with 24 near voices
+  {
+    const sc = CE.buildScene('cafe', 1729, 0.5); const t0 = performance.now(); await renderOffline({scene: sc, room: 'cafe'}, 30);
+    const x = 30 / ((performance.now() - t0) / 1000);
+    add('M2 · 20 agents, 24 near voices render offline ≥ 4× real time', x >= 4, `${x.toFixed(1)}× real time in this browser on this machine (${navigator.hardwareConcurrency || '?'} threads). The pass bar is defined on the baseline laptop.`);
+  }
+  // M2: room IRs
+  {
+    const lines = []; let ok = true;
+    for (const k in CE.ROOMS) { const [L] = CE.genIR(k, 1729, SR); const rt = CE.measureRT60(L, SR), tgt = CE.ROOMS[k].rt60, err = rt / tgt - 1;
+      if (Math.abs(err) > 0.15) ok = false; lines.push(`${CE.ROOMS[k].name}: ${rt.toFixed(2)} s (target ${tgt}, ${(err * 100).toFixed(0)}%)`); }
+    add('M2 · each room IR has RT60 within ±15% of target (Schroeder T20, 1 kHz octave)', ok, lines.join('<br>'));
+  }
+  out.done = true; show();
+}
+// Independent re-implementation of the window rules (SPEC D8) on plain strings, so the
+// self-test does not just ask the generator's own code whether it is right.
+function independentChecker() {
+  const cls = {i: 'I', e: 'E', E: 'E', a: 'A', '@': 'A', O: 'O', o: 'O', u: 'U', p: 'P', b: 'P', t: 'T', d: 'T', k: 'K', g: 'K',
+    m: 'm', n: 'n', l: 'l', r: 'r', s: 'S', z: 'S', S: 'X', f: 'F', v: 'F', h: 'h', j: 'j', w: 'w'};
+  const V = 'ieEaOou@', C = (w) => [...w].map(c => cls[c]).join('');
+  const set = new Map();
+  const put = (w, src) => { const vs = [w]; if (w.includes('@r')) vs.push(w.replace(/@r/g, '@'));
+    if (/[ieEaOou@][jw]$/.test(w) && [...w].filter(c => V.includes(c)).length > 1) vs.push(w.slice(0, -1));
+    for (const v of vs) if (v.length <= 12) set.set(C(v), src); };
+  for (const w of [...CE.TIER_A, ...CE.TIER_B]) put(w, w);
+  const VC = 'IEAOU', CC = 'PTKmnlrSXFhjw';
+  for (const w of CE.SWEARS) { const c = C(w); for (let i = 0; i < c.length; i++) for (const r of (VC.includes(c[i]) ? VC : CC)) set.set(c.slice(0, i) + r + c.slice(i + 1), w + '~'); }
+  return (text) => {
+    const syl = text.split('.'), nuc = syl.map(s => [...s].findIndex(ch => V.includes(ch))), ons = syl.map((s, i) => s.slice(0, nuc[i]));
+    for (let i = 0; i < syl.length; i++) for (let j = i; j < Math.min(syl.length, i + 4); j++) {
+      for (const fromV of [false, true]) {
+        if (fromV && nuc[i] === 0) continue;
+        const head = fromV ? syl[i].slice(nuc[i]) : syl[i], body = head + syl.slice(i + 1, j + 1).join(''), vowels = j - i + 1;
+        if ((!fromV || vowels >= 2) && set.has(C(body))) return set.get(C(body));
+        const nx = ons[j + 1];
+        if (nx && (vowels >= 2 || (!fromV && /^[jw]/.test(nx)))) { const s2 = C(body + nx); if (set.has(s2)) return set.get(s2); }
+      }
+    }
+    return null;
+  };
+}
+// Autocorrelation pitch tracker, 40 ms window centred on sample c.
+function trackF0(x, c, sr) {
+  const W = Math.round(0.04 * sr), s0 = Math.max(0, c - (W >> 1)), lo = Math.floor(sr / 400), hi = Math.ceil(sr / 70);
+  const rs = new Float64Array(hi + 1); let best = 0;
+  for (let l = lo; l <= hi; l++) { let num = 0, d1 = 0, d2 = 0;
+    for (let i = 0; i < W; i++) { const a = x[s0 + i] || 0, b = x[s0 + i + l] || 0; num += a * b; d1 += a * a; d2 += b * b; }
+    rs[l] = num / Math.sqrt(d1 * d2 + 1e-20); if (rs[l] > best) best = rs[l]; }
+  // first local peak within 90% of the best: avoids locking onto a multiple of the period
+  for (let l = lo + 1; l < hi; l++) if (rs[l] >= 0.9 * best && rs[l] >= rs[l - 1] && rs[l] >= rs[l + 1]) return sr / l;
+  return sr / lo;
+}
+
+App.init();
+if (location.hash === '#selftest') selfTest();
+</script>
+</body>
+</html>
