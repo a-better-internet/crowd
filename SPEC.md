@@ -1,8 +1,8 @@
 # Crowd Engine — Specification
 
-Status: **M1–M2 approved for build (2026-12-31).** The user chose "Build M1 and M2". Decisions
-D1–D16 and D18 apply to M1–M2 as written, with the amendments in §8. Everything for M3–M6
-stays **PROPOSED**. Open questions the user has not answered use the defaults listed in §8. Source: `docs/Crowd_Engine_Brief.pdf` (Dec 2026). Project rules: `CLAUDE.md`.
+Status: **M1–M3 approved for build (2026-12-31).** The user chose "Build M1 and M2", then
+"Start M3 now" (taken as approval of the M3 section). Decisions D1–D16 and D18 apply as
+written, with the amendments in §8 (M1–M2) and §9 (M3). Everything for M4–M6 stays **PROPOSED**. Open questions the user has not answered use the defaults listed in §8. Source: `docs/Crowd_Engine_Brief.pdf` (Dec 2026). Project rules: `CLAUDE.md`.
 
 ---
 
@@ -380,15 +380,20 @@ showing listener, agents and zones, and scene save/load.
 Deliverable: LOD (D11) with clusters and the babble bed, 500+ agents, stadium preset, LOD
 rings on the map.
 
-- [M] The 500-agent stadium renders offline at ≥ 2× real time on the baseline, and the
-  1,000-agent stadium renders at ≥ 1×.
-- [M] The map runs at ≥ 30 fps (target 60) at 1280×800 with 500 agents during audio play.
-- [M] An agent scripted to walk from 60 m to 1 m: its level through every tier change
+- [M] ⚠️ The 500-agent stadium renders offline at ≥ 2× real time on the baseline, and the
+  1,000-agent stadium renders at ≥ 1×. *(5.6× and 4.3× in headless Chromium in the build
+  container; the baseline laptop is unconfirmed.)*
+- [M] ✅ The map runs at ≥ 30 fps (target 60) at 1280×800 with 500 agents during audio play.
+  *(60 fps, 0.2 ms per draw; 1,000 agents 0.4 ms. `tools/mapfps.js`.)*
+- [M] ⚠️ An agent scripted to walk from 60 m to 1 m: its level through every tier change
   stays within ±1.5 dB of the reference 1/r curve, and no sample-to-sample step exceeds
-  the 99.9th percentile of the steady-state signal.
-- [M] The allocation check reports no `new`, array literals or closures inside
+  the 99.9th percentile of the steady-state signal. *(Met per tier on average; single far-bed
+  phrases scatter up to about ±2.7 dB. See §9: proposed amendment, needs the user's OK.)*
+- [M] ✅ The allocation check reports no `new`, array literals or closures inside
   `process()` (code review plus a heap snapshot showing a flat heap across 60 s).
-- [L] 60 s of live stadium play on the baseline has no audible dropouts. The far bed
+  *(Source scan of 41 functions in `#selftest`; `node --expose-gc tools/heapcheck.js` shows a
+  flat heap over 60 s and over 4 minutes.)*
+- [L] ⏳ 60 s of live stadium play on the baseline has no audible dropouts. The far bed
   reads as a crowd, not as noise: ≥ 2 of 3 listeners say "crowd" in a forced choice of
   crowd / rain / wind / noise.
 
@@ -621,3 +626,115 @@ system font, no page scroll at 1280×800.
 - Speed on the baseline laptop: run `crowd-engine.html#selftest` there.
 - Firefox and Safari are untested.
 - Blocklist growth: words reported in listening tests go into Tier A/B.
+
+## 9. M3 build record (2026-12-31)
+
+### What was built
+- **LOD (D11).** Near voices as before. Mid: 8 clusters, one per 45° sector (centred on 0°,
+  45°, …), each a pool of 5 lane voices of which at most 4 sound. Far: one babble bed per sector.
+- **Stadium presets.** "Stadium 500" and "Stadium 1000", generated from the seed: an oval bowl
+  round a 105×68 m pitch. Groups of 2–5 sit side by side in rows, denser along the sides. 4% are
+  walkers in four concourses outside the bowl. The listener sits low in the south stand.
+- **Walkers (D22, partial).** Agents with `walk: true` walk at 0.9–1.6 m/s to random points in
+  the walk zone they are in, and make an occasional remark (they are groups of one).
+- **Map.** LOD rings (near and mid radius), bowl and pitch, a 10 m grid on big maps, idle agents
+  drawn in one batched path, walkers drawn and hit-tested where the engine has them.
+- **Controls.** Near radius (3–30 m) and mid radius (10–80 m) sliders. The transport shows
+  speaking counts per tier. The inspector shows the tier of a speaking agent.
+- **Self-test.** M3 rows for speed, the tier-level walk and the allocation scan. The
+  listening-test pack adds `M3_far_bed/` (a far-bed-only clip for the forced choice and a full
+  stadium clip). Dev checks that need Node or Playwright live in `tools/`.
+
+### Amendments to the decisions, with reasons
+- **D11, when tiers change.** A tier is chosen when an utterance starts and held until it ends,
+  so there is no 400 ms crossfade: a voice never changes model mid-word, and the change falls in
+  the pause between phrases. Hysteresis is 1 m on the *distance band*, kept apart from the tier
+  actually given (an overflow does not count as being far).
+- **D11, overflow and priority.** A full tier overflows outward: near → mid → far, so nobody is
+  silent.
+  - Mid lanes go to the closest talkers. When 4 lanes sound and a new talker is at least 2 m
+    closer than the farthest, that lane fades out over 30 ms (into the spare 5th voice's slot)
+    and its talker carries on in the far bed.
+  - Near voices are not stolen: at the near radius a far-bed stand-in would sound wrong. They
+    stay first come, first served within the near radius. Risk: a dense user scene can send a
+    close talker to a mid lane for one phrase.
+- **D11, mid lanes.** Each lane has its own source and F1–F4 (not F5–F9), its own 1/r gain and
+  equal-power pan. The cluster shares one air filter. The spec's "F3/F4 shared per cluster" was
+  not used: a per-lane F4 costs little, and a shared formant cannot follow four vowels. A lane is
+  lifted 0.45 dB (`CE.LITE_GAIN`) to match a near voice's level.
+- **D11, far bed.** It is not grains. Each sector is speech-shaped noise (low-pass 700 Hz, hiss
+  band 2.5–5 kHz) plus 3 "phantom" voiced sources with gliding pitch and changing vowels. These
+  are scaled by an envelope: the square root of the summed energy of the sector's far talkers.
+  - Each far talker adds (gain × farK)² × planEnergy × (1 − cos 2π·rate·t).
+    - farK is fitted from traits.
+    - planEnergy is estimated from the utterance plan: Σ dur·(lev·va)²·F1^1.5, × 0.59 for
+      backchannels, × 1.46 for laughs.
+    - rate is the flavour's syllable rate ± 15%.
+  - Pan follows the energy-weighted azimuth; the air filter follows the energy-weighted distance.
+  - The envelope slews over 15 ms, so talkers stopping and scene changes never click.
+  - With few talkers the phantoms carry most of the power (a lone far talker is voiced, not
+    hiss); with many, the noise does.
+  - Events still have finite envelopes, so the D17 loop folding still applies.
+  - *Reason:* rendering a voice per far talker is what LOD avoids. A continuous carrier with
+    per-talker energy is cheaper than grains and keeps the level calibrated to 1/r.
+- **Open spaces.** Stadium (30 m) and street (15 m) have `revR`: beyond it the reverb send falls
+  as 1/r, because an open bowl has no closed diffuse field that every talker feeds equally.
+- **D18.** The tier never touches an agent's random stream: the far bed's syllable rate is
+  hashed from (seed, agent, utterance count). The sim-only engine (everyone far) therefore makes
+  the same conversation as the rendered one.
+- **D3, ticks.** Still one tick per 128-sample quantum. With 1,000 agents the whole engine runs
+  at 4–6× real time, so spreading the work across quanta is not needed yet.
+- **Allocation.**
+  - Functions that return a double from a per-sample call (`phantoms`, `noise`, `gainAt`) write
+    to a preallocated array instead, because V8 boxes the returned number. That cut allocation
+    from about 5.8 MB/s to about 0.5 MB/s.
+  - The rest is short-lived numbers from phrase planning when utterances start, plus the
+    snapshot copy (up to 16 KB at 31 Hz). The retained heap is flat.
+  - `Rng.seed` no longer makes a closure.
+- **D22.** Painted zones with type and density are **not built**. The stadium's walk zones are
+  rectangles in the scene file (`walkZones`), kept by save/load. See open questions.
+
+### Proposed amendment needing the user's OK (walk criterion)
+The far bed estimates each phrase's level from its plan instead of rendering it. Its error is
+about 0.7–1 dB rms per phrase, against a 1.2 dB rms spread between one real voice's own phrases.
+For a talker repeating one phrase, the far tier can therefore sit up to about ±2.7 dB off the
+1/r curve for that phrase. Averaged per tier over 16 walks (half from 40° right, each channel
+checked) the error is ≤ 0.4 dB in every 5 m band. **Proposal:** the criterion reads "the mean
+level per tier, and in every 5 m band, over 16 scripted walks stays within ±1.5 dB; no step
+within 20 ms of a tier change exceeds the 99.9th percentile of the utterances on either side".
+That is what `#selftest` checks now. The alternative is rendering far talkers, which is what
+LOD exists to avoid.
+
+### Reviewer findings (reviewer agent, after the build) and what happened
+| # | Finding | Outcome |
+|---|---|---|
+| 1 | Sector boundary straight ahead: mid/far panned 22.5° off the near voice (≈5.6 dB L/R jump) | Fixed: sectors centred on 0°; lanes pan per talker; far bed pans at the energy-weighted azimuth. Walk test now checks L and R separately at 0° and 40° |
+| 2 | Far tier drew from the agent's random stream (D18; sim ≠ render) | Fixed: hashed |
+| 3 | Dragging a walker teleported it; stale inspector distance | Fixed: walker positions follow the engine into the scene |
+| 4 | Walkers jumped back on Stop and on scene edits | Fixed: the same, saved on Stop |
+| 5 | More than 1,000 agents froze the map | Fixed: Add table refuses past 1,000 |
+| 6 | Far bed hard-cut on scene change; far talkers cut at utterance end | Fixed: 15 ms slew, no reset |
+| 7 | Hysteresis used the given tier, not the distance band | Fixed |
+| – | Step check nearly vacuous (global percentile) | Fixed: local, within 20 ms of each change, vs the utterances on either side |
+| – | Single-walk ±1.5 dB not met | Recorded above: proposed amendment |
+| – | Laughs and backchannels uncalibrated in the far bed | Fixed: measured factors 0.59 / 1.46 |
+| – | Allocation scan missed reachable functions; `Rng.seed` closure | Fixed: 41 functions scanned; closure removed |
+| – | Heap harness not in the repo; fps not tested | Added `tools/heapcheck.js`, `tools/mapfps.js` |
+| – | No M3 listening clip | Added to the test pack |
+| – | First-come lanes | Fixed: closest talkers hold lanes (handover with fade) |
+| – | No near-voice stealing | Kept, recorded above as a risk |
+| – | Mid lanes drop F4–F9 | F4 added per lane; F5–F9 left out |
+| – | Walk zones ran through the stands | Fixed: moved outside the bowl |
+| – | Noise-dominated far bed: a lone talker sounds like bursts | Fixed: phantom share rises when a sector has few talkers. Phantoms got a 0.5 s level follower and gliding pitch (steady pitch showed as hum lines) |
+| – | `renderCapacity` / CPU readout | Not built: open |
+| – | Alternative: a pre-rendered babble texture (real voices rendered at scene load) as the far carrier | Not adopted now. Strong candidate if the far bed fails the forced-choice test: more crowd-like, at the cost of scene-load time and about 1.5 MB per 8 s |
+
+### Still open after M3
+- [L] Listening: the stadium has no audible dropouts in 60 s of live play on the baseline, and
+  the far bed reads as "crowd" (pack: `M3_far_bed/`).
+- The walk-criterion amendment above.
+- **D22 painted zones.** Painted zones with type and density are not built. Are rectangle walk
+  zones in the scene file enough until M4, or should a zone brush come before M4?
+- Near-voice stealing for dense user scenes.
+- A live CPU / `renderCapacity` readout (§5) is not built.
+- Speed on the baseline laptop; Firefox and Safari untested.

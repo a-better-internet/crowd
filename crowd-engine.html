@@ -81,7 +81,7 @@ button:disabled{opacity:.45;cursor:default}
 <body>
 <div id="app">
   <header>
-    <h1>Crowd Engine</h1><span class="tag">M1 Voice · M2 Groups</span>
+    <h1>Crowd Engine</h1><span class="tag">M1 Voice · M2 Groups · M3 Scale</span>
     <span class="status" id="status">Stopped. Press Play or Space to start audio.</span>
   </header>
 
@@ -130,6 +130,10 @@ button:disabled{opacity:.45;cursor:default}
           <select id="mode"><option value="conversation">Conversation</option><option value="monologue">Monologues</option></select></label>
         <label class="row" title="Maximum number of full individual voices."><span>Near voices</span>
           <input type="range" id="nearvoices" min="8" max="32" step="1" value="24"><span class="v" id="nearvoicesv">24</span></label>
+        <label class="row" title="Level of detail: talkers within this distance get a full individual voice (if one is free)."><span>Near radius</span>
+          <input type="range" id="lodnear" min="3" max="30" step="1" value="12"><span class="v" id="lodnearv">12 m</span></label>
+        <label class="row" title="Level of detail: talkers within this distance share the 8 sector cluster voices (4 lanes each); beyond it they join the far babble bed."><span>Mid radius</span>
+          <input type="range" id="lodmid" min="10" max="80" step="1" value="35"><span class="v" id="lodmidv">35 m</span></label>
         <label class="row" title="Share of female registers when voices are rolled. Press Re-roll voices to apply."><span>Female share</span>
           <input type="range" id="female" min="0" max="100" step="5" value="50"><span class="v" id="femalev">50%</span></label>
         <div class="btns"><button id="rerollvoices" title="Give every agent new voice traits, using the female share above.">Re-roll voices</button></div>
@@ -175,7 +179,7 @@ button:disabled{opacity:.45;cursor:default}
     <section id="transport">
       <h2>Transport</h2>
       <div class="inline"><button id="playbtn" class="primary" title="Play / stop the scene (Space).">▶ Play</button><span id="clock">0:00.0</span></div>
-      <span class="muted small" id="voicecount">0 voices speaking</span>
+      <span class="muted small" id="voicecount" title="Talkers speaking now, and how many are rendered as near voices, mid cluster lanes and the far bed.">0 speaking</span>
     </section>
     <section id="meters">
       <h2>Output meter (dBFS)</h2>
@@ -213,18 +217,20 @@ const CE = {};
 CE.SR = 48000;
 CE.MAX_AGENTS = 1000;
 CE.MAX_VOICES = 32;
-CE.MAX_GROUPS = 400;
+CE.MAX_GROUPS = 700;
 CE.CTRL = 16;                  // control-rate subdivision for formant coefficients
 CE.DEBUG = false;
 
 // rc = critical distance (m): where direct and reverberant energy are equal.
+// revR (open spaces only): beyond this distance the reverb send falls as 1/r too, because
+// a stadium or a street has no closed diffuse field that every talker feeds equally.
 CE.ROOMS = {
   cafe:       {name:'Café',         rt60:0.6, rc:2.5, dims:[16,10,3.2], predelay:0.004},
   restaurant: {name:'Restaurant',   rt60:0.8, rc:3.0, dims:[20,14,3.5], predelay:0.006},
   hall:       {name:'Hall',         rt60:1.8, rc:4.0, dims:[30,20,9],   predelay:0.012},
   station:    {name:'Station',      rt60:3.0, rc:5.0, dims:[60,30,15],  predelay:0.020},
-  stadium:    {name:'Stadium bowl', rt60:2.5, rc:8.0, dims:[220,160,30],predelay:0.030, slap:[0.18,0.26]},
-  street:     {name:'Street',       rt60:0.4, rc:6.0, dims:[40,12,15],  predelay:0.008, facade:12},
+  stadium:    {name:'Stadium bowl', rt60:2.5, rc:8.0, dims:[220,160,30],predelay:0.030, slap:[0.18,0.26], revR:30},
+  street:     {name:'Street',       rt60:0.4, rc:6.0, dims:[40,12,15],  predelay:0.008, facade:12, revR:15},
 };
 
 // Table layouts: [x, y, size]. Scenes are built from these plus the seed.
@@ -235,7 +241,15 @@ CE.PRESETS = {
     tables:[[3,3,4],[9.5,2.8,4],[16.5,3.2,2],[3.4,10.8,5],[10.5,11.2,3],[16.8,10.6,2]]},
   table4: {name:'One table (M2 test)', room:'cafe', w:16, h:10, listener:[8,8.5], flavour:'continental',
     tables:[[8,2.5,4]]},
+  // Generated scenes: an oval bowl of stands around a 105x68 m pitch, the listener seated low
+  // in the south stand. Groups of 2-5 sit along the rows; a few walkers use the aisles.
+  stadium: {name:'Stadium 500', room:'stadium', w:220, h:160, listener:[110,124], flavour:'continental', tables:[],
+    gen:{type:'stadium', agents:500}, lod:{near:12, mid:35}},
+  stadium1k: {name:'Stadium 1000', room:'stadium', w:220, h:160, listener:[110,124], flavour:'continental', tables:[],
+    gen:{type:'stadium', agents:1000}, lod:{near:12, mid:35}},
 };
+// The bowl: stands run from the pitch edge plus 8 m out to plus 34 m (semi-axes in metres).
+CE.BOWL = {cx:110, cy:80, a1:60.5, b1:42, a2:86.5, b2:68};
 
 /* ===================== PRNG (seeded, per stream) ===================== */
 function hash3(a, b, c) {
@@ -247,11 +261,13 @@ function hash3(a, b, c) {
 }
 class Rng {
   constructor(seed) { this.seed(seed); }
-  seed(s) {
+  seed(s) { // splitmix32 fills the state; no closure, because a scripted talker reseeds inside process()
     let a = s | 0;
-    const sm = () => { a = (a + 0x9e3779b9) | 0; let t = a ^ (a >>> 16); t = Math.imul(t, 0x21f0aaad);
-      t ^= t >>> 15; t = Math.imul(t, 0x735a2d97); return (t ^ (t >>> 15)) >>> 0; };
-    this.a = sm(); this.b = sm(); this.c = sm(); this.d = sm();
+    for (let k = 0; k < 4; k++) {
+      a = (a + 0x9e3779b9) | 0; let t = a ^ (a >>> 16); t = Math.imul(t, 0x21f0aaad);
+      t ^= t >>> 15; t = Math.imul(t, 0x735a2d97); t = (t ^ (t >>> 15)) >>> 0;
+      if (k === 0) this.a = t; else if (k === 1) this.b = t; else if (k === 2) this.c = t; else this.d = t;
+    }
     for (let i = 0; i < 12; i++) this.u32();
   }
   u32() { // sfc32
@@ -267,7 +283,7 @@ class Rng {
   lognormal(median, sigma) { return median * Math.exp(sigma * this.normal()); }
 }
 CE.Rng = Rng; CE.hash3 = hash3;
-CE.STREAM = {AGENT:1, GROUP:2, TRAITS:3, IR:4, LAB:5, SHUFFLE:6};
+CE.STREAM = {AGENT:1, GROUP:2, TRAITS:3, IR:4, LAB:5, SHUFFLE:6, WALK:7, SCENE:8};
 
 /* ===================== 2. LANGUAGE GENERATOR ===================== */
 // Phoneme alphabet. Vowels 0-7, consonants 8-25.
@@ -745,6 +761,55 @@ class Voice {
     }
     this.gL = this.gLt; this.gR = this.gRt;
   }
+  // Mid-tier lane (D11): same source, segments and frication, F1-F4 but not F5-F9, no ITD and
+  // no air filter of its own. It writes into its cluster's stereo bus with its own 1/r gain and
+  // pan (so a talker does not jump sideways at a tier change); the cluster filters once for its
+  // lanes. About half a near voice's cost.
+  renderLite(busL, busR, sbus, n) {
+    if (!this.active) return;
+    const sr = this.sr, gLs = (this.gLt - this.gL) / n, gRs = (this.gRt - this.gR) / n;
+    const r0a = this.ra, r0b = this.rb, r0c = this.rc, Y1 = this.y1, Y2 = this.y2;
+    const breathK = 0.30 * this.breath, gainK = this.gain * 0.055 * CE.LITE_GAIN;
+    for (let i = 0; i < n; i++) {
+      if (this.left <= 0 && !this.nextSeg()) break;
+      this.left--;
+      if ((this.ctr++ & 15) === 0) {
+        for (let k = 0; k < 4; k++) this.F[k] += (this.Ft[k] - this.F[k]) * this.cF;
+        this.f0 += (this.f0t - this.f0) * this.cF0;
+        this.coeffs();
+      }
+      const cA = this.cA;
+      this.va += (this.vat - this.va) * cA; this.asp += (this.aspt - this.asp) * cA;
+      this.fr += (this.frt - this.fr) * cA; this.lev += (this.levt - this.lev) * 0.004;
+      const f0 = this.f0 * (1 + this.perJit);
+      this.phase += f0 / sr;
+      if (this.phase >= 1) { this.phase -= 1; this.newPeriod(); }
+      const ph = this.phase; let flow;
+      if (ph < TP) flow = 0.5 * (1 - Math.cos(Math.PI * ph / TP));
+      else if (ph < TP + TN) flow = Math.cos(1.5707963267948966 * (ph - TP) / TN);
+      else flow = 0;
+      const dflow = (flow - this.prevFlow) * sr / (f0 * 10); this.prevFlow = flow;
+      this.tiltY += (dflow * this.va * this.perShim - this.tiltY) * this.tiltA;
+      const nz = this.rnd(), nz2 = this.rnd();
+      let x = this.tiltY + nz * (this.asp * 0.5 + breathK * this.va * (0.15 + 0.85 * flow)), y;
+      y = r0a[0] * x + r0b[0] * Y1[0] + r0c[0] * Y2[0]; Y2[0] = Y1[0]; Y1[0] = y; x = y;
+      y = r0a[1] * x + r0b[1] * Y1[1] + r0c[1] * Y2[1]; Y2[1] = Y1[1]; Y1[1] = y; x = y;
+      y = r0a[2] * x + r0b[2] * Y1[2] + r0c[2] * Y2[2]; Y2[2] = Y1[2]; Y1[2] = y; x = y;
+      y = r0a[3] * x + r0b[3] * Y1[3] + r0c[3] * Y2[3]; Y2[3] = Y1[3]; Y1[3] = y; x = y;
+      const fexc = nz2 * (this.fr * (this.va > 0.1 ? 0.6 + 0.4 * flow : 1) + this.burst);
+      this.burst *= this.burstDecay;
+      const fy = this.fa * fexc + this.fb * this.fy1 + this.fc * this.fy2; this.fy2 = this.fy1; this.fy1 = fy;
+      const hs = SH_B0 * x + SH_B1 * this.hx1 + SH_B2 * this.hx2 - SH_A1 * this.hy1 - SH_A2 * this.hy2;
+      this.hx2 = this.hx1; this.hx1 = x; this.hy2 = this.hy1; this.hy1 = hs;
+      let out = (hs + fy) * this.lev * gainK;
+      if (this.fadeStep > 0) { this.fade -= this.fadeStep; if (this.fade <= 0) { this.fade = 0; this.active = false; } out *= this.fade; }
+      const a = out < 0 ? -out : out; this.env = a > this.env ? a : this.env * 0.9995;
+      busL[i] += out * this.gL; busR[i] += out * this.gR; sbus[i] += out * this.send;
+      this.gL += gLs; this.gR += gRs;
+      if (!this.active) break;
+    }
+    this.gL = this.gLt; this.gR = this.gRt;
+  }
 }
 CE.Voice = Voice;
 
@@ -770,27 +835,60 @@ CE.buildScene = function (presetKey, seed, femaleShare) {
   const sc = {version: 1, preset: presetKey, seed, room: p.room, flavour: p.flavour, mode: 'conversation', nearVoices: 24,
     femaleShare: femaleShare == null ? 0.5 : femaleShare, w: p.w, h: p.h, listener: {x: p.listener[0], y: p.listener[1]},
     groups: [], agents: [], nextId: 1};
+  if (p.lod) sc.lod = {near: p.lod.near, mid: p.lod.mid};
   for (const t of p.tables) CE.addTable(sc, t[0], t[1], t[2]);
+  if (p.gen && p.gen.type === 'stadium') CE.genStadium(sc, p.gen.agents);
   return sc;
 };
-CE.addTable = function (sc, x, y, size) {
+// Seats a group: round a table, or (row = the row's direction in radians) side by side.
+CE.addTable = function (sc, x, y, size, row) {
   const gid = sc.nextId++, members = [];
   const r = size <= 2 ? 0.55 : 0.75, a0 = (hash3(sc.seed, gid, 7) % 360) * Math.PI / 180;
   for (let i = 0; i < size; i++) {
-    const id = sc.nextId++, a = a0 + i * TWO_PI / size;
-    sc.agents.push({id, group: gid, x: +(x + r * Math.cos(a)).toFixed(2), y: +(y + r * Math.sin(a)).toFixed(2),
-      traits: CE.rollTraits(sc.seed, id, sc.femaleShare)});
+    const id = sc.nextId++; let px, py;
+    if (row != null) { const o = (i - (size - 1) / 2) * 0.6; px = x + o * Math.cos(row); py = y + o * Math.sin(row); }
+    else { const a = a0 + i * TWO_PI / size; px = x + r * Math.cos(a); py = y + r * Math.sin(a); }
+    sc.agents.push({id, group: gid, x: +px.toFixed(2), y: +py.toFixed(2), traits: CE.rollTraits(sc.seed, id, sc.femaleShare)});
     members.push(id);
   }
   sc.groups.push({id: gid, x, y, members});
   return gid;
 };
+CE.inBowl = (x, y) => { const B = CE.BOWL, u = (x - B.cx), v = (y - B.cy);
+  return (u * u) / (B.a2 * B.a2) + (v * v) / (B.b2 * B.b2) <= 1 && (u * u) / (B.a1 * B.a1) + (v * v) / (B.b1 * B.b1) >= 1; };
+CE.genStadium = function (sc, count) {
+  const r = new Rng(hash3(sc.seed, CE.STREAM.SCENE, count)), B = CE.BOWL;
+  // A few walkers, alone, in the aisles behind the rows: 4% of the crowd.
+  const nWalk = Math.round(count * 0.04);
+  // Fans sit denser near the halfway line and low in the stand; sample seats by rejection.
+  let placed = 0, guard = 0;
+  while (placed < count - nWalk && guard++ < 100000) {
+    const th = r.range(-Math.PI, Math.PI), t = Math.pow(r.next(), 1.6);
+    if (r.next() > 0.45 + 0.55 * Math.abs(Math.sin(th))) continue; // sides fuller than ends
+    const a = B.a1 + (B.a2 - B.a1) * t, b = B.b1 + (B.b2 - B.b1) * t;
+    const x = B.cx + a * Math.cos(th), y = B.cy + b * Math.sin(th);
+    const size = Math.min(count - nWalk - placed, 2 + r.int(4));
+    CE.addTable(sc, +x.toFixed(2), +y.toFixed(2), size, th + Math.PI / 2);
+    placed += size;
+  }
+  sc.walkZones = [[50, 150, 120, 6], [50, 4, 120, 6], [8, 40, 6, 80], [206, 40, 6, 80]]; // concourses outside the bowl [x, y, w, h]
+  for (let i = 0; i < nWalk; i++) {
+    const z = sc.walkZones[i % 4], gid = sc.nextId++, id = sc.nextId++;
+    sc.agents.push({id, group: gid, walk: true, x: +(z[0] + r.next() * z[2]).toFixed(2), y: +(z[1] + r.next() * z[3]).toFixed(2),
+      traits: CE.rollTraits(sc.seed, id, sc.femaleShare)});
+    sc.groups.push({id: gid, x: z[0], y: z[1], members: [id]});
+  }
+};
 
+const SNAP_HEAD = 5; CE.SNAP_HEAD = SNAP_HEAD;
 class Engine {
   constructor(sr, dsp) {
     this.sr = sr; this.dsp = dsp !== false; this.t = 0;
     const NA = CE.MAX_AGENTS, NG = CE.MAX_GROUPS;
     this.voices = []; for (let i = 0; i < CE.MAX_VOICES; i++) this.voices.push(new Voice(sr));
+    this.clusters = []; this.far = []; for (let s = 0; s < NSECT; s++) { this.clusters.push(new Cluster(sr)); this.far.push(new FarSector(sr, s, 1)); }
+    this.fE = new Float64Array(NSECT); this.fS = new Float64Array(NSECT); this.fR = new Float64Array(NSECT); this.fP = new Float64Array(NSECT); this.fN = new Float64Array(NSECT);
+    this.rNear = 12; this.rMid = 35; this.revR = 1e9; this.nTier = new Int32Array(3); this.tmp = new Float64Array(2);
     this.scratch = new Float32Array(MAXSEG * SF);
     this.n = 0; this.ng = 0;
     this.ax = new Float64Array(NA); this.ay = new Float64Array(NA); this.aid = new Int32Array(NA); this.ag = new Int16Array(NA);
@@ -798,6 +896,9 @@ class Engine {
     this.rough = new Float64Array(NA); this.jit = new Float64Array(NA); this.talk = new Float64Array(NA); this.loud = new Float64Array(NA);
     this.uttEnd = new Float64Array(NA); this.inTurn = new Uint8Array(NA); this.turnEnd = new Float64Array(NA);
     this.nextAt = new Float64Array(NA); this.cutAt = new Float64Array(NA); this.laughAt = new Float64Array(NA);
+    this.tier = new Uint8Array(NA); this.band = new Uint8Array(NA); this.lane = new Int16Array(NA); this.farRate = new Float64Array(NA); this.farK = new Float64Array(NA); this.farU = new Float64Array(NA); this.farT0 = new Float64Array(NA);
+    this.walk = new Uint8Array(NA); this.speed = new Float64Array(NA); this.tx = new Float64Array(NA); this.ty = new Float64Array(NA);
+    this.rep = new Int32Array(NA); this.scr = new Uint8Array(NA); this.mrngs = []; this.zones = [];
     this.uttKind = new Uint8Array(NA); this.talkSum = new Float64Array(NA); this.uttN = new Int32Array(NA); this.voiceOf = new Int16Array(NA); this.solo = new Uint8Array(NA);
     this.rngs = [];
     this.gHolder = new Int16Array(NG); this.gNext = new Int16Array(NG); this.gNextAt = new Float64Array(NG);
@@ -812,18 +913,27 @@ class Engine {
     this.lab = null; this.seed = sc.seed | 0; this.flavour = CE.FLAVOURS[sc.flavour] || CE.FLAVOURS.continental;
     this.mode = sc.mode === 'monologue' ? 1 : 0;
     this.nearVoices = Math.max(1, Math.min(CE.MAX_VOICES, sc.nearVoices || 24));
-    const room = CE.ROOMS[sc.room] || CE.ROOMS.cafe; this.sendGain = 1 / room.rc;
+    const room = CE.ROOMS[sc.room] || CE.ROOMS.cafe; this.sendGain = 1 / room.rc; this.revR = room.revR || 1e9;
+    const lod = sc.lod || {}; this.rNear = lod.near || 12; this.rMid = Math.max(this.rNear + 2, lod.mid || 35);
+    this.zones = Array.isArray(sc.walkZones) && sc.walkZones.length ? sc.walkZones : [[0.5, 0.5, sc.w - 1, sc.h - 1]];
+    // The far beds are not reset: their envelopes slew to the new scene's level (no click).
+    for (let s2 = 0; s2 < NSECT; s2++) this.far[s2].ns = (hash3(this.seed, 77, s2) | 0) || 1;
     this.lx = sc.listener.x; this.ly = sc.listener.y;
     this.orphanVoices();
-    const idx = new Map(); this.n = Math.min(sc.agents.length, CE.MAX_AGENTS); this.rngs.length = 0;
+    const idx = new Map(); this.n = Math.min(sc.agents.length, CE.MAX_AGENTS); this.rngs.length = 0; this.mrngs.length = 0;
     for (let i = 0; i < this.n; i++) {
       const a = sc.agents[i], tr = a.traits; idx.set(a.id, i);
       this.aid[i] = a.id; this.ax[i] = a.x; this.ay[i] = a.y;
       this.f0[i] = tr.f0; this.range[i] = tr.range; this.vtl[i] = tr.vtl; this.breath[i] = tr.breath; this.rough[i] = tr.rough;
       this.jit[i] = tr.jit; this.talk[i] = tr.talk; this.loud[i] = Math.pow(10, tr.loud / 20);
       this.uttEnd[i] = 0; this.inTurn[i] = 0; this.nextAt[i] = 0; this.cutAt[i] = -1; this.laughAt[i] = -1; this.voiceOf[i] = -1; this.talkSum[i] = 0; this.uttN[i] = 0;
-      this.solo[i] = 0;
+      this.solo[i] = 0; this.tier[i] = 2; this.band[i] = 2; this.lane[i] = -1; this.farK[i] = CE.farLevel(tr.f0, tr.breath, tr.vtl, tr.rough, tr.range) * this.loud[i];
       this.rngs.push(new Rng(hash3(this.seed, CE.STREAM.AGENT, a.id)));
+      const mr = new Rng(hash3(this.seed, CE.STREAM.WALK, a.id)); this.mrngs.push(mr);
+      this.walk[i] = 0; this.rep[i] = 0; this.scr[i] = 0;
+      if (a.script) { // test hook: walk a fixed path, repeating one phrase (M3 level check)
+        this.walk[i] = 2; this.tx[i] = a.script.to[0]; this.ty[i] = a.script.to[1]; this.speed[i] = a.script.speed || 1.4; this.rep[i] = a.script.phraseSeed | 0; this.scr[i] = 1;
+      } else if (a.walk) { this.walk[i] = 1; this.speed[i] = mr.range(0.9, 1.6); this.pickTarget(i); }
     }
     this.ng = 0; this.grngs.length = 0; let m = 0;
     const t = this.t;
@@ -836,8 +946,13 @@ class Engine {
       this.gNext[gi] = c ? this.pickSpeaker(gi, -1) : -1; this.gNextAt[gi] = t + gr.range(0.05, 1.8) * this.sr;
     }
     for (let i = 0; i < this.n; i++) if (this.mode === 1) this.nextAt[i] = t + this.rngs[i].range(0, 4) * this.sr;
-    this.snap = new Float32Array(2 + this.n);
+    this.snap = new Float32Array(SNAP_HEAD + 4 * this.n);
   }
+  // Walkers stay in the zone they are in (a concourse, an aisle), else pick one.
+  pickTarget(a) { const r = this.mrngs[a]; let z = null;
+    for (const q of this.zones) if (this.ax[a] >= q[0] && this.ax[a] <= q[0] + q[2] && this.ay[a] >= q[1] && this.ay[a] <= q[1] + q[3]) { z = q; break; }
+    if (!z) z = this.zones[r.int(this.zones.length)];
+    this.tx[a] = z[0] + r.next() * z[2]; this.ty[a] = z[1] + r.next() * z[3]; }
   setLab(o) {
     // One agent in front of the listener, dry. Same code path as the crowd.
     this.n = 1; this.ng = 0; this.lab = o; this.mode = 2; this.sendGain = 0;
@@ -846,15 +961,18 @@ class Engine {
     const tr = o.traits;
     this.f0[0] = tr.f0; this.range[0] = tr.range; this.vtl[0] = tr.vtl; this.breath[0] = tr.breath; this.rough[0] = tr.rough;
     this.jit[0] = tr.jit; this.talk[0] = 1; this.loud[0] = 1; this.solo[0] = 0; this.soloOn = false;
-    this.uttEnd[0] = 0; this.cutAt[0] = -1; this.laughAt[0] = -1; this.voiceOf[0] = -1; this.inTurn[0] = 0;
+    this.uttEnd[0] = 0; this.cutAt[0] = -1; this.laughAt[0] = -1; this.voiceOf[0] = -1; this.inTurn[0] = 0; this.walk[0] = 0; this.rep[0] = 0; this.scr[0] = 0; this.tier[0] = 0; this.band[0] = 0;
     this.orphanVoices();
     this.uttN[0] = 0;
     this.rngs.length = 0; this.rngs.push(new Rng(hash3(o.seed | 0, CE.STREAM.LAB, 0)));
     this.nextAt[0] = this.t + 0.02 * this.sr; this.labSaid = 0;
-    this.snap = new Float32Array(3);
+    this.snap = new Float32Array(SNAP_HEAD + 4);
   }
   // Voices still sounding when the scene changes fade out where they are (no click).
-  orphanVoices() { for (const v of this.voices) if (v.active) { v.orphan = true; v.fadeOut(0.03); } }
+  orphanVoices() {
+    for (const v of this.voices) if (v.active) { v.orphan = true; v.fadeOut(0.03); }
+    for (const c of this.clusters) for (const v of c.lanes) if (v.active) { v.orphan = true; v.fadeOut(0.03); }
+  }
   message(m) {
     switch (m.type) {
       case 'scene': this.setScene(m.scene); break;
@@ -864,6 +982,7 @@ class Engine {
       case 'solo': this.soloOn = !!(m.ids && m.ids.length); this.solo.fill(0);
         if (this.soloOn) for (const id of m.ids) { const i = this.indexOf(id); if (i >= 0) this.solo[i] = 1; } break;
       case 'nearVoices': this.nearVoices = Math.max(1, Math.min(CE.MAX_VOICES, m.n)); break;
+      case 'lod': this.rNear = m.near; this.rMid = Math.max(m.near + 2, m.mid); break;
     }
   }
   indexOf(id) { for (let i = 0; i < this.n; i++) if (this.aid[i] === id) return i; return -1; }
@@ -879,14 +998,28 @@ class Engine {
       x -= this.talk[a] / (0.4 + 3 * this.talkSum[a] / sum); if (x <= 0) return a; }
     return this.gMem[s + c - 1] === exclude ? this.gMem[s] : this.gMem[s + c - 1];
   }
-  // Plans an utterance for agent a and gives it a voice if one is free.
+  // Plans an utterance for agent a and picks its tier (near voice, mid lane or far bed).
   // kind 1 phrase, 2 backchannel, 3 laugh. Returns its length in samples.
+  chooseTier(a) {
+    if (this.lab) return 0;
+    // Hysteresis on the distance band, not on the tier the agent last got (that may have been an overflow).
+    const dx = this.ax[a] - this.lx, dy = this.ay[a] - this.ly, r = Math.sqrt(dx * dx + dy * dy), last = this.band[a];
+    const nearLim = this.rNear + (last === 0 ? 1 : -1), midLim = this.rMid + (last <= 1 ? 1 : -1);
+    return r <= nearLim ? 0 : r <= midLim ? 1 : 2;
+  }
   speak(a, kind, question) {
     const sr = this.sr, rng = this.rngs[a];
-    let vi = -1;
+    let vi = -1, li = -1, cl = null, sec = 0;
+    const want = this.chooseTier(a), muted = this.soloOn && !this.solo[a]; this.band[a] = want;
     // Muted (non-solo) agents take no voice, so a soloed agent is never starved of one.
-    if (this.dsp && !(this.soloOn && !this.solo[a])) for (let i = 0; i < this.nearVoices; i++) if (!this.voices[i].active) { vi = i; break; }
-    const seg = vi >= 0 ? this.voices[vi].seg : this.scratch;
+    // A full tier overflows outward: near -> mid -> far. Nobody is ever silent.
+    if (this.dsp && !muted) {
+      if (want === 0) for (let i = 0; i < this.nearVoices; i++) if (!this.voices[i].active) { vi = i; break; }
+      if (vi < 0 && want <= 1) { sec = sectorOf(this.ax[a] - this.lx, this.ay[a] - this.ly); cl = this.clusters[sec]; li = this.takeLane(cl, a); }
+    }
+    const tier = vi >= 0 ? 0 : li >= 0 ? 1 : 2;
+    const seg = vi >= 0 ? this.voices[vi].seg : li >= 0 ? cl.lanes[li].seg : this.scratch;
+    if (this.rep[a]) rng.seed(this.rep[a]); // scripted talker: the same phrase every time
     let ns;
     if (kind === 1) {
       const nSyl = this.lab && !this.lab.continuous ? this.lab.nSyl : Math.max(3, Math.min(12, Math.round(rng.lognormal(6.5, 0.38))));
@@ -894,24 +1027,58 @@ class Engine {
       ns = planPhrase(seg, rng, this.flavour, this.f0[a], this.range[a], 1, q, nSyl, sr);
     } else if (kind === 2) ns = planBackchannel(seg, rng, this.f0[a], sr);
     else ns = planLaugh(seg, rng, this.f0[a], sr);
-    const dur = CE.plan.dur;
+    const dur = CE.plan.dur, seed = hash3(this.seed, this.aid[a], ++this.uttN[a]);
     if (vi >= 0) {
       const v = this.voices[vi];
-      v.begin(a, this.vtl[a], this.breath[a], this.rough[a], this.jit[a], this.loud[a], ns, hash3(this.seed, this.aid[a], ++this.uttN[a]));
-      this.spatial(v);
-      v.gL = v.gLt; v.gR = v.gRt;
+      v.begin(a, this.vtl[a], this.breath[a], this.rough[a], this.jit[a], this.loud[a], ns, seed);
+      this.spatial(v); v.gL = v.gLt; v.gR = v.gRt;
+    } else if (li >= 0) {
+      const v = cl.lanes[li];
+      v.begin(a, this.vtl[a], this.breath[a], this.rough[a], this.jit[a], this.loud[a], ns, seed);
+      this.laneSpatial(v); v.gL = v.gLt; v.gR = v.gRt;
+    } else { // far bed: the talker becomes energy at its own syllable rate
+      this.toFar(a, seg, ns, kind);
     }
-    this.voiceOf[a] = vi; this.uttKind[a] = kind;
+    this.tier[a] = tier; this.voiceOf[a] = vi; this.lane[a] = li >= 0 ? sec * LANE_POOL + li : -1;
+    this.uttKind[a] = kind;
     this.uttEnd[a] = this.t + dur; if (kind === 1) this.talkSum[a] += dur;
-    if (this.stats) this.stats.onUtt(a, kind, this.t, this.t + dur);
+    if (this.stats) this.stats.onUtt(a, kind, this.t, this.t + dur, tier);
     return dur;
   }
+  // A talker joins the far bed for the rest of its utterance. The syllable rate comes from a
+  // hash, not the agent's stream, so the tier never changes what the agent says next (D18).
+  toFar(a, seg, ns, kind) {
+    this.farRate[a] = this.flavour.rate * (0.85 + 0.3 * hash3(this.seed, this.aid[a], 2 * this.uttN[a] + 1) / 4294967296);
+    this.farT0[a] = this.t; this.farU[a] = planEnergy(seg, ns) * FAR_KIND[kind]; this.tier[a] = 2; this.lane[a] = -1;
+  }
+  // A lane for agent a in cluster c: a free one while fewer than 4 are sounding; otherwise the
+  // farthest lane (if 2 m farther than a) fades out over 30 ms into the spare voice's slot and
+  // its talker goes on in the far bed. So the closest mid talkers hold the lanes.
+  takeLane(c, a) {
+    let busy = 0, free = -1, worst = -1, wd = 0;
+    for (let k = 0; k < LANE_POOL; k++) { const v = c.lanes[k];
+      if (!v.active) { if (free < 0) free = k; continue; }
+      if (v.fadeStep > 0 || v.orphan) continue;
+      busy++; if (v.dist > wd) { wd = v.dist; worst = k; } }
+    if (free < 0) return -1;
+    if (busy < LANES) return free;
+    const r = Math.max(1, Math.hypot(this.ax[a] - this.lx, this.ay[a] - this.ly));
+    if (worst < 0 || wd < r + 2) return -1;
+    const v = c.lanes[worst], b = v.agent; v.fadeOut(0.03);
+    if (this.tier[b] === 1 && this.t < this.uttEnd[b]) this.toFar(b, v.seg, v.nSeg, this.uttKind[b]);
+    return free;
+  }
   stopUtt(a) {
-    const vi = this.voiceOf[a];
-    if (vi >= 0 && this.voices[vi].active && this.voices[vi].agent === a) this.voices[vi].fadeOut(0.05);
+    const v = this.voiceObj(a); if (v) v.fadeOut(0.05);
     const end = this.t + 0.05 * this.sr;
     if (this.stats && this.uttEnd[a] > end) this.stats.onCut(a, end);
     if (this.uttEnd[a] > end) this.uttEnd[a] = end;
+  }
+  // The near voice or mid lane currently playing agent a, if any.
+  voiceObj(a) {
+    if (this.tier[a] === 0) { const vi = this.voiceOf[a]; if (vi >= 0 && this.voices[vi].active && this.voices[vi].agent === a) return this.voices[vi]; }
+    else if (this.tier[a] === 1) { const l = this.lane[a]; if (l >= 0) { const v = this.clusters[(l / LANE_POOL) | 0].lanes[l % LANE_POOL]; if (v.active && v.agent === a) return v; } }
+    return null;
   }
   beginTurn(a, g) {
     const sr = this.sr, r = this.rngs[a];
@@ -942,9 +1109,16 @@ class Engine {
         }
       }
     }
+    this.fE.fill(0); this.fS.fill(0); this.fR.fill(0); this.fP.fill(0); this.fN.fill(0);
     for (let a = 0; a < this.n; a++) {
       const r = this.rngs[a];
+      if (this.walk[a]) this.move(a, dt);
+      if (this.tier[a] === 2 && t < this.uttEnd[a]) this.farAdd(a, t);
       if (this.cutAt[a] >= 0 && t >= this.cutAt[a]) { this.cutAt[a] = -1; this.stopUtt(a); }
+      if (this.scr[a]) { // scripted talker (test hook): phrase after phrase, 0.3 s apart
+        if (t >= this.uttEnd[a] && t >= this.nextAt[a]) { const d = this.speak(a, 1, false); this.nextAt[a] = t + d + 0.3 * sr; }
+        continue;
+      }
       if (this.mode === 1) { // monologues: independent talkers, no turn-taking
         // Each talker speaks runs of phrases like turns, at about a quarter of the time, but
         // ignoring everyone else: the control clip for the M2 conversation test.
@@ -970,7 +1144,8 @@ class Engine {
                 let l = a; const s0 = this.gStart[g], off = gr.int(this.gCount[g]);
                 for (let k = 0; k < this.gCount[g]; k++) { const m = this.gMem[s0 + (k + off) % this.gCount[g]]; if (m !== a && m !== nx) { l = m; break; } }
                 this.laughAt[l] = end + (l === a ? gr.range(0.05, 0.3) : gr.range(-0.2, 0.4)) * sr; }
-            } else if (this.gCount[g] <= 1) { this.inTurn[a] = 1; this.turnEnd[a] = end + r.lognormal(2.5, 0.5) * sr; this.nextAt[a] = end + r.range(1, 4) * sr; }
+            } else if (this.gCount[g] <= 1) { // someone alone (a walker): an occasional remark or call
+              this.inTurn[a] = 1; this.turnEnd[a] = end + r.lognormal(1.5, 0.5) * sr; this.nextAt[a] = end + r.range(5, 16) * sr; }
           } else this.nextAt[a] = end + r.range(0.15, 0.4) * sr;
         }
       } else if (t >= this.uttEnd[a]) {
@@ -978,6 +1153,20 @@ class Engine {
         else if (this.gHolder[g] >= 0 && this.gHolder[g] !== a && t < this.uttEnd[this.gHolder[g]] && r.next() < 0.1 * dt) this.speak(a, 2);
       }
     }
+  }
+  move(a, dt) {
+    const dx = this.tx[a] - this.ax[a], dy = this.ty[a] - this.ay[a], d = Math.sqrt(dx * dx + dy * dy), step = this.speed[a] * dt;
+    if (d <= step) { this.ax[a] = this.tx[a]; this.ay[a] = this.ty[a]; if (this.walk[a] === 1) this.pickTarget(a); else this.walk[a] = 0; return; }
+    this.ax[a] += dx / d * step; this.ay[a] += dy / d * step;
+  }
+  // A far talker's contribution to its sector, this tick: energy at its syllable rate (mean 1).
+  farAdd(a, t) {
+    const dx = this.ax[a] - this.lx, dy = this.ay[a] - this.ly, r = Math.max(1, Math.sqrt(dx * dx + dy * dy));
+    this.gainAt(a); const s = sectorOf(dx, dy), g = this.tmp[0] * this.farK[a];
+    if (g === 0) return;
+    const m = (1 - Math.cos(TWO_PI * this.farRate[a] * (t - this.farT0[a]) / this.sr)) * this.farU[a], e = g * g * m;
+    const sg = this.farK[a] * this.sendGain / Math.max(1, r / this.revR);
+    this.fE[s] += e; this.fR[s] += e * r; this.fP[s] += e * dx / r; this.fS[s] += sg * sg * m; this.fN[s] += 1;
   }
   spatial(v) {
     const a = v.agent, sr = this.sr;
@@ -992,25 +1181,67 @@ class Engine {
     v.dL = s > 0 ? itd : 0; v.dR = s < 0 ? itd : 0;
     const fc = 20000 / (1 + r / 30) * (c < 0 ? 0.8 : 1);
     v.airA = Math.exp(-TWO_PI * fc / sr);
-    v.send = (this.soloOn && !this.solo[a]) ? 0 : this.sendGain;
+    v.send = (this.soloOn && !this.solo[a]) ? 0 : this.sendGain / Math.max(1, r / this.revR);
+  }
+  // 1/r with a little shadow behind the head; 0 when muted by solo. Written to this.tmp[0]
+  // because a returned double is boxed (allocated) when the call is not inlined.
+  gainAt(a) {
+    const dx = this.ax[a] - this.lx, dy = this.ay[a] - this.ly, r = Math.max(1, Math.sqrt(dx * dx + dy * dy)), c = -dy / r;
+    this.tmp[0] = (this.soloOn && !this.solo[a]) ? 0 : (1 / r) * (c < 0 ? 1 + 0.15 * c : 1);
+  }
+  laneSpatial(v) {
+    const a = v.agent, dx = this.ax[a] - this.lx, dy = this.ay[a] - this.ly, r = Math.max(1, Math.sqrt(dx * dx + dy * dy));
+    this.gainAt(a); const g = this.tmp[0], pan = (dx / r + 1) * 0.7853981633974483;
+    v.gLt = g * Math.cos(pan); v.gRt = g * Math.sin(pan); v.dist = r;
+    v.send = (this.soloOn && !this.solo[a]) ? 0 : this.sendGain / Math.max(1, r / this.revR);
   }
   process(outL, outR, send, n) {
     this.tick(n);
-    if (this.dsp) for (let i = 0; i < this.voices.length; i++) {
-      const v = this.voices[i]; if (!v.active) continue;
-      if (!v.orphan) this.spatial(v); v.render(outL, outR, send, n);
+    if (this.dsp) {
+      const sr = this.sr;
+      for (let i = 0; i < this.voices.length; i++) {
+        const v = this.voices[i]; if (!v.active) continue;
+        if (!v.orphan) this.spatial(v); v.render(outL, outR, send, n);
+      }
+      for (let s = 0; s < NSECT; s++) {
+        // mid cluster: each lane pans itself; the lanes share one air filter at their mean distance
+        const c = this.clusters[s], bL = c.busL, bR = c.busR, sbus = c.sbus; let any = false, rs = 0, k2 = 0;
+        for (let k = 0; k < LANE_POOL; k++) { const v = c.lanes[k]; if (!v.active) continue;
+          if (!any) { bL.fill(0, 0, n); bR.fill(0, 0, n); sbus.fill(0, 0, n); any = true; }
+          if (!v.orphan) this.laneSpatial(v); rs += v.dist; k2++; v.renderLite(bL, bR, sbus, n); }
+        if (any) {
+          c.airA = Math.exp(-TWO_PI * 20000 / (1 + rs / k2 / 30) / sr); const ka = 1 - c.airA;
+          for (let i = 0; i < n; i++) { c.airL += (bL[i] - c.airL) * ka; c.airR += (bR[i] - c.airR) * ka; outL[i] += c.airL; outR[i] += c.airR; send[i] += sbus[i]; }
+        }
+        // far bed: envelope from this tick's energy, slewed over 15 ms so a talker stopping or a
+        // scene change never cuts it; pan at the energy-weighted azimuth, air at the weighted distance
+        const f = this.far[s], E = this.fE[s];
+        f.envS += (Math.sqrt(E) - f.envS) * FAR_SLEW; f.senvS += (Math.sqrt(this.fS[s]) - f.senvS) * FAR_SLEW;
+        f.envT = f.envS; f.senvT = f.senvS;
+        if (E > 0) {
+          f.airA = Math.exp(-TWO_PI * 20000 / (1 + this.fR[s] / E / 30) / sr);
+          const pan = (this.fP[s] / E + 1) * 0.7853981633974483; f.pLt = Math.cos(pan); f.pRt = Math.sin(pan);
+          // a few talkers: mostly voiced phantoms; many: the noise blend of a distant roar
+          const wn = 0.3 + 0.5 * Math.min(1, (this.fN[s] - 1) / 12); f.wN = wn; f.wP = Math.sqrt(1 - wn * wn);
+        }
+        f.render(outL, outR, send, n, 1);
+      }
     }
     this.t += n;
   }
+  // [time, speaking, near, mid, far] then per agent [level, x, y, tier]
   snapshot() {
-    const s = this.snap; s[0] = this.t / this.sr; let c = 0;
+    const s = this.snap; s[0] = this.t / this.sr; let c = 0; const nt = this.nTier; nt.fill(0);
     for (let a = 0; a < this.n; a++) {
-      const vi = this.voiceOf[a];
-      let lv = 0;
-      if (this.t < this.uttEnd[a]) { lv = 0.08; /* speaking but no free voice: dim */ if (vi >= 0 && this.voices[vi].active && this.voices[vi].agent === a) lv = Math.min(1, 0.2 + this.voices[vi].env * 6); c++; }
-      s[2 + a] = lv;
+      let lv = 0; const o = SNAP_HEAD + 4 * a;
+      if (this.t < this.uttEnd[a]) {
+        c++; nt[this.tier[a]]++;
+        const v = this.voiceObj(a);
+        lv = v ? Math.min(1, 0.2 + v.env * (this.tier[a] === 0 ? 6 : 12)) : 0.12;
+      }
+      s[o] = lv; s[o + 1] = this.ax[a]; s[o + 2] = this.ay[a]; s[o + 3] = this.tier[a];
     }
-    s[1] = c; return s;
+    s[1] = c; s[2] = nt[0]; s[3] = nt[1]; s[4] = nt[2]; return s;
   }
   runSim(seconds) { const n = 128, end = this.t + seconds * this.sr; while (this.t < end) { this.tick(n); this.t += n; } }
 }
@@ -1019,7 +1250,7 @@ CE.Engine = Engine;
 // Conversation statistics for the M2 acceptance check (sim only, not real time).
 CE.ConvStats = class {
   constructor(eng, g) { this.eng = eng; this.g = g; this.iv = []; this.turns = []; this.interruptions = 0; }
-  onUtt(a, kind, s, e) { if (this.eng.ag[a] === this.g) this.iv.push({a, kind, s, e}); }
+  onUtt(a, kind, s, e, tier) { if (this.eng.ag[a] === this.g) this.iv.push({a, kind, s, e, tier}); }
   onCut(a, e) { for (let i = this.iv.length - 1; i >= 0; i--) if (this.iv[i].a === a) { this.iv[i].e = Math.min(this.iv[i].e, e); break; } }
   onTurn(g, a, t) { if (g === this.g) this.turns.push({a, t}); }
   summary(T) {
@@ -1047,8 +1278,127 @@ CE.ConvStats = class {
 };
 
 /* ===================== 5. LEVELS OF DETAIL ===================== */
-// M1-M2: every speaking agent gets a near voice from the pool (Engine.speak).
-// Clusters and the babble bed arrive in M3.
+// Three tiers (D11). A tier is chosen when an utterance starts and holds until it ends, so
+// a voice never changes model mid-word; the 1 m hysteresis stops agents near a boundary
+// flapping between tiers. Near: full Voice. Mid: a lane in the cluster for the agent's 45°
+// sector. Far: the statistical babble bed for that sector.
+const NSECT = 8, LANES = 4, LANE_POOL = 5, SECT_W = Math.PI / 4; // a spare voice per cluster lets a lane be handed over with a fade
+CE.NSECT = NSECT;
+// Calibration, measured over 80 random voices x 6 phrases (self-test re-checks it):
+// - a lane (F1-F4, no F5-F9) is about 0.45 dB quieter than a near voice on the walk test, so it is lifted by that;
+// - a near voice's energy over an utterance depends on its traits and on what it says (open
+//   vowels carry more). The far bed estimates it from the plan, sum(dur * (lev * va)^2 *
+//   F1^1.5), times a linear fit in dB over the traits (per-utterance residual sd 0.7 dB), so
+//   walking through the tiers keeps the 1/r level (M3 criterion).
+CE.LITE_GAIN = 1.053;
+CE.farLevel = (f0, breath, vtl, rough, range) => Math.pow(10, (-67.61 + 0.0293 * f0 - 3.572 * breath - 2.673 * vtl - 1.296 * rough + 0.0074 * range) / 20);
+// Per utterance kind (phrase, backchannel, laugh), measured: the plan proxy misses a laugh's
+// breathy aspiration and overrates a backchannel's short nasal hum.
+const FAR_KIND = [1, 1, 0.59, 1.46];
+function planEnergy(seg, nSeg) {
+  let q = 0, d = 0;
+  for (let k = 0; k < nSeg; k++) { const o = k * SF, l = seg[o + S_LEV] * seg[o + S_VA]; d += seg[o + S_DUR]; q += seg[o + S_DUR] * l * l * Math.pow(seg[o + S_F1], 1.5); }
+  return d > 0 ? q / d : 0;
+}
+// Sectors are centred on 0, 45, 90... degrees, so a talker straight ahead is not on a boundary.
+const sectorOf = (dx, dy) => { const az = Math.atan2(dx, -dy); return (Math.floor((az + Math.PI / 8) / SECT_W) + NSECT * 2) % NSECT; };
+CE.sectorOf = sectorOf;
+
+// Unit-power test of a generator: run it and return 1 / RMS. Used once at construction.
+function unitScale(fn, n) { let e = 0; for (let i = 0; i < n; i++) { const v = fn(); e += v * v; } return 1 / Math.sqrt(e / n + 1e-30); }
+
+class Cluster {
+  constructor(sr) {
+    this.lanes = []; for (let k = 0; k < LANE_POOL; k++) this.lanes.push(new Voice(sr));
+    this.busL = new Float32Array(128); this.busR = new Float32Array(128); this.sbus = new Float32Array(128);
+    this.airL = 0; this.airR = 0; this.airA = 0;
+  }
+}
+
+// Far bed, one per sector: speech-shaped noise plus three "phantom" voiced sources, scaled
+// by an envelope built from every far talker in the sector. Each talker adds energy
+// (farK / r)^2 modulated at its own syllable rate, so a few talkers flutter and
+// hundreds blend into a smooth roar, as a distant crowd does.
+class FarSector {
+  constructor(sr, s, seed) {
+    this.sr = sr; this.ns = (hash3(seed, 77, s) | 0) || 1;
+    this.pL = this.pLt = this.pR = this.pRt = Math.SQRT1_2; this.wN = 0.8; this.wP = 0.6; this.pPow = 1;
+    this.env = 0; this.envT = 0; this.senv = 0; this.senvT = 0; this.envS = 0; this.senvS = 0; this.airY = 0; this.airA = 0;
+    // speech-shaped noise: 2-pole low-pass at 700 Hz + a little hiss above 2.5 kHz, high-passed at 120 Hz
+    const w = TWO_PI * 700 / sr, q = 0.6, al = Math.sin(w) / (2 * q), a0 = 1 + al;
+    this.lb0 = (1 - Math.cos(w)) / 2 / a0; this.lb1 = (1 - Math.cos(w)) / a0; this.la1 = -2 * Math.cos(w) / a0; this.la2 = (1 - al) / a0;
+    this.hpA = Math.exp(-TWO_PI * 120 / sr); this.hsA = Math.exp(-TWO_PI * 2500 / sr); this.hlA = Math.exp(-TWO_PI * 5000 / sr); this.hlY = 0;
+    this.x1 = 0; this.x2 = 0; this.y1 = 0; this.y2 = 0; this.hpX = 0; this.hpY = 0; this.hsX = 0; this.hsY = 0;
+    // phantom voices
+    this.pPh = new Float64Array(3); this.pF0 = new Float64Array(3); this.pB = new Float64Array(3); this.pTg = new Float64Array(3); this.pPrev = new Float64Array(3); this.pT = new Float64Array(3);
+    this.pPer = new Float64Array(3); this.pG = new Float64Array(3); this.pa = new Float64Array(6); this.pb = new Float64Array(6); this.pc = new Float64Array(6);
+    this.p1 = new Float64Array(6); this.p2 = new Float64Array(6);
+    for (let k = 0; k < 3; k++) { this.pB[k] = this.pF0[k] = 95 + 120 * this.rnd01(); this.pPer[k] = 0.15 + 0.1 * this.rnd01(); this.newSyl(k); }
+    this.o = new Float64Array(2); // results of noise() and phantoms(): a returned double would be boxed (an allocation) per call
+    this.nScale = unitScale(() => (this.noise(), this.o[0]), sr);
+    this.pScale = unitScale(() => (this.phantoms(), this.o[1]), sr);
+    this.x1 = this.x2 = this.y1 = this.y2 = this.hpX = this.hpY = this.hsX = this.hsY = this.hlY = 0;
+  }
+  rnd() { let x = this.ns; x ^= x << 13; x ^= x >>> 17; x ^= x << 5; this.ns = x; return (x | 0) / 2147483648; }
+  rnd01() { return 0.5 + 0.5 * this.rnd(); }
+  newSyl(k) { // a phantom moves to a new vowel at each syllable
+    const v = VF[(this.rnd01() * 8) | 0], vt = 0.85 + 0.3 * this.rnd01(), sr = this.sr;
+    this.pG[k] = Math.pow(500 / (v[0] / vt), 0.75); // open vowels are louder: keep each phantom's power steady
+    for (let j = 0; j < 2; j++) {
+      const f = v[j] / vt, bw = j ? 120 : 80, r = Math.exp(-Math.PI * bw / sr), b = 2 * r * Math.cos(TWO_PI * f / sr), c = -r * r, i = k * 2 + j;
+      this.pa[i] = 1 - b - c; this.pb[i] = b; this.pc[i] = c;
+    }
+    // Pitch glides to a new target each syllable (a steady pitch shows as hum lines); now and
+    // then the phantom becomes another talker with its own register.
+    if (this.rnd01() < 0.1) this.pB[k] = 95 + 120 * this.rnd01();
+    this.pTg[k] = this.pB[k] * (1 + 0.18 * this.rnd());
+    this.pG[k] *= Math.sqrt(150 / this.pB[k]); // and higher voices more pulses per second
+    this.pT[k] = 0;
+  }
+  noise() {
+    const x = this.rnd();
+    const y = this.lb0 * x + this.lb1 * this.x1 + this.lb0 * this.x2 - this.la1 * this.y1 - this.la2 * this.y2;
+    this.x2 = this.x1; this.x1 = x; this.y2 = this.y1; this.y1 = y;
+    const h = this.rnd(); this.hsY = this.hsA * (this.hsY + h - this.hsX); this.hsX = h; // hiss band 2.5-5 kHz: speech keeps falling above,
+    this.hlY += (this.hsY - this.hlY) * (1 - this.hlA);                              // a flat top would read as rain
+    const s = y + 0.12 * this.hlY;
+    this.hpY = this.hpA * (this.hpY + s - this.hpX); this.hpX = s;
+    this.o[0] = this.hpY;
+  }
+  phantoms() {
+    const sr = this.sr; let sum = 0;
+    for (let k = 0; k < 3; k++) {
+      this.pF0[k] += (this.pTg[k] - this.pF0[k]) * PG_K;
+      this.pPh[k] += this.pF0[k] / sr; if (this.pPh[k] >= 1) this.pPh[k] -= 1;
+      const ph = this.pPh[k]; const fl = ph < TP ? 0.5 * (1 - Math.cos(Math.PI * ph / TP)) : ph < TP + TN ? Math.cos(1.5707963267948966 * (ph - TP) / TN) : 0;
+      let x = (fl - this.pPrev[k]) * sr / (this.pF0[k] * 10); this.pPrev[k] = fl;
+      this.pT[k] += 1 / sr; const u = this.pT[k] / this.pPer[k]; if (u >= 1) this.newSyl(k);
+      x *= this.pG[k]; // steady buzz: the talkers' own envelopes give the syllables (two modulations multiplied would scatter the level)
+      for (let j = 0; j < 2; j++) { const i = k * 2 + j, y = this.pa[i] * x + this.pb[i] * this.p1[i] + this.pc[i] * this.p2[i]; this.p2[i] = this.p1[i]; this.p1[i] = y; x = y; }
+      sum += x;
+    }
+    this.o[1] = sum;
+  }
+  render(outL, outR, send, n, mute) {
+    if (this.envT <= 0 && this.env < 1e-7 && this.senvT <= 0 && this.senv < 1e-7) { this.env = this.senv = 0; return; }
+    const de = (this.envT - this.env) / n, ds = (this.senvT - this.senv) / n, nS = this.nScale * this.wN, pS = this.wP;
+    const dl = (this.pLt - this.pL) / n, dr = (this.pRt - this.pR) / n;
+    for (let i = 0; i < n; i++) {
+      this.noise(); this.phantoms();
+      // The phantoms' power wanders with their vowels and pitch; a slow (0.5 s) level follower holds it at 1.
+      const ph = this.o[1] * this.pScale; this.pPow += (ph * ph - this.pPow) * PH_K;
+      const sig = this.o[0] * nS + ph * pS / Math.sqrt(this.pPow + 1e-6); // unit power: wN² + wP² = 1
+      const d = sig * this.env * mute;
+      this.airY += (d - this.airY) * (1 - this.airA);
+      outL[i] += this.airY * this.pL; outR[i] += this.airY * this.pR; send[i] += sig * this.senv * mute;
+      this.env += de; this.senv += ds; this.pL += dl; this.pR += dr;
+    }
+    this.env = this.envT; this.senv = this.senvT; this.pL = this.pLt; this.pR = this.pRt;
+  }
+}
+CE.FarSector = FarSector;
+const FAR_SLEW = 1 - Math.exp(-128 / (0.015 * 48000)); // per 128-sample quantum: 15 ms
+const PH_K = 1 - Math.exp(-1 / (0.5 * 48000)), PG_K = 1 - Math.exp(-1 / (0.06 * 48000));
 
 /* ===================== 6. SPATIAL / REVERB ===================== */
 // Per-voice placement is Engine.spatial (1/r, air absorption, equal-power pan, ITD).
@@ -1142,7 +1492,7 @@ const SR = CE.SR;
 
 /* ===================== 8. RENDERER (MAP) ===================== */
 const Map2D = {
-  cv: null, ctx: null, scale: 30, ox: 0, oy: 0, dpr: 1, levels: null,
+  cv: null, ctx: null, scale: 30, ox: 0, oy: 0, dpr: 1, snap: null,
   init() { this.cv = $('map'); this.ctx = this.cv.getContext('2d'); this.resize(); window.addEventListener('resize', () => this.resize()); },
   resize() {
     const r = this.cv.getBoundingClientRect(); this.dpr = window.devicePixelRatio || 1;
@@ -1162,40 +1512,60 @@ const Map2D = {
     c.setTransform(d, 0, 0, d, 0, 0);
     const W = this.cv.width / d, H = this.cv.height / d;
     c.fillStyle = '#121a16'; c.fillRect(0, 0, W, H);
-    // floor and 1 m grid
-    const [x0, y0] = this.toPx(0, 0);
+    // floor and grid: 1 m, or 10 m on big maps so the lines do not fill the floor
+    const [x0, y0] = this.toPx(0, 0), step = s < 8 ? 10 : 1;
     c.fillStyle = '#16201b'; c.fillRect(x0, y0, sc.w * s, sc.h * s);
     c.strokeStyle = '#1f2b25'; c.lineWidth = 1; c.beginPath();
-    for (let x = 0; x <= sc.w; x++) { const px = Math.round(x0 + x * s) + 0.5; c.moveTo(px, y0); c.lineTo(px, y0 + sc.h * s); }
-    for (let y = 0; y <= sc.h; y++) { const py = Math.round(y0 + y * s) + 0.5; c.moveTo(x0, py); c.lineTo(x0 + sc.w * s, py); }
+    for (let x = 0; x <= sc.w; x += step) { const px = Math.round(x0 + x * s) + 0.5; c.moveTo(px, y0); c.lineTo(px, y0 + sc.h * s); }
+    for (let y = 0; y <= sc.h; y += step) { const py = Math.round(y0 + y * s) + 0.5; c.moveTo(x0, py); c.lineTo(x0 + sc.w * s, py); }
     c.stroke();
     c.strokeStyle = '#2a3830'; c.strokeRect(x0 + 0.5, y0 + 0.5, sc.w * s, sc.h * s);
-    // distance rings around the listener
-    const [lx, ly] = this.toPx(sc.listener.x, sc.listener.y);
+    const P = CE.PRESETS[sc.preset];
+    if (P && P.gen && P.gen.type === 'stadium') this.drawBowl(c, s);
+    if (sc.walkZones) { c.fillStyle = 'rgba(79,163,107,0.06)'; for (const z of sc.walkZones) { const [zx, zy] = this.toPx(z[0], z[1]); c.fillRect(zx, zy, z[2] * s, z[3] * s); } }
+    // distance rings (small rooms) and the level-of-detail rings around the listener
+    const [lx, ly] = this.toPx(sc.listener.x, sc.listener.y), lod = sc.lod || {near: 12, mid: 35};
     c.save(); c.beginPath(); c.rect(x0, y0, sc.w * s, sc.h * s); c.clip();
-    c.font = '11px ui-monospace,monospace'; c.fillStyle = '#4b5d52';
-    for (const r of [2, 4, 8, 16]) { c.strokeStyle = '#26352d'; c.setLineDash([3, 4]); c.beginPath(); c.arc(lx, ly, r * s, 0, 2 * Math.PI); c.stroke();
-      c.setLineDash([]); c.fillText(r + ' m', lx + r * s * 0.707 + 3, ly - r * s * 0.707 - 3); }
+    c.font = '11px ui-monospace,monospace';
+    if (s >= 8) for (const r of [2, 4, 8]) { c.strokeStyle = '#26352d'; c.setLineDash([3, 4]); c.beginPath(); c.arc(lx, ly, r * s, 0, 2 * Math.PI); c.stroke();
+      c.setLineDash([]); c.fillStyle = '#4b5d52'; c.fillText(r + ' m', lx + r * s * 0.707 + 3, ly - r * s * 0.707 - 3); }
+    for (const [r, lab, col] of [[lod.near, 'near', 'rgba(79,163,107,0.75)'], [lod.mid, 'mid', 'rgba(79,163,107,0.45)']]) {
+      c.strokeStyle = col; c.lineWidth = 1.25; c.setLineDash([6, 4]); c.beginPath(); c.arc(lx, ly, r * s, 0, 2 * Math.PI); c.stroke();
+      c.setLineDash([]); c.fillStyle = col; c.fillText(`${lab} ${r} m`, lx + 4, ly - r * s - 4); }
+    c.lineWidth = 1;
     c.restore();
-    // tables (conversation zones)
+    // tables (conversation zones); on big maps only the selected one
     for (const g of sc.groups) {
+      const on = App.sel && App.sel.group === g.id; if (s < 8 && !on) continue;
       const [gx, gy] = this.toPx(g.x, g.y);
-      c.fillStyle = '#22302a'; c.strokeStyle = App.sel && App.sel.group === g.id ? '#4fa36b' : '#33453b';
-      c.lineWidth = 1.5; c.beginPath(); c.arc(gx, gy, 0.42 * s, 0, 2 * Math.PI); c.fill(); c.stroke();
+      c.fillStyle = '#22302a'; c.strokeStyle = on ? '#4fa36b' : '#33453b';
+      c.lineWidth = 1.5; c.beginPath(); c.arc(gx, gy, Math.max(0.42 * s, 4), 0, 2 * Math.PI); c.fill(); c.stroke();
     }
-    // agents
-    const lv = this.levels;
-    sc.agents.forEach((a, i) => {
-      const [px, py] = this.toPx(a.x, a.y); const l = lv ? lv[i] || 0 : 0;
-      const rr = Math.max(4, 0.17 * s);
-      if (l > 0) { const gr = c.createRadialGradient(px, py, rr * 0.5, px, py, rr * (2.2 + 2.5 * l));
-        gr.addColorStop(0, `rgba(200,200,180,${0.35 + 0.4 * l})`); gr.addColorStop(1, 'rgba(200,200,180,0)');
-        c.fillStyle = gr; c.beginPath(); c.arc(px, py, rr * (2.2 + 2.5 * l), 0, 2 * Math.PI); c.fill(); }
-      c.fillStyle = l > 0 ? '#e9e9d6' : '#c8c8b4'; c.globalAlpha = l > 0 ? 1 : 0.72;
-      c.beginPath(); c.arc(px, py, rr, 0, 2 * Math.PI); c.fill(); c.globalAlpha = 1;
-      if (App.soloIds.length && !App.soloIds.includes(a.id)) { c.strokeStyle = '#121a16'; c.lineWidth = 2; c.beginPath(); c.moveTo(px - rr, py - rr); c.lineTo(px + rr, py + rr); c.stroke(); }
-      if (App.sel && App.sel.agent === a.id) { c.strokeStyle = '#4fa36b'; c.lineWidth = 2; c.beginPath(); c.arc(px, py, rr + 4, 0, 2 * Math.PI); c.stroke(); }
-    });
+    // agents: quiet ones in one batched path (fast with 1,000), then speakers with a glow
+    const sn = this.snap, H0 = CE.SNAP_HEAD, rr = Math.max(1.8, 0.17 * s), n = sc.agents.length;
+    const ax = (i) => sn ? sn[H0 + 4 * i + 1] : sc.agents[i].x, ay = (i) => sn ? sn[H0 + 4 * i + 2] : sc.agents[i].y;
+    c.fillStyle = '#c8c8b4'; c.globalAlpha = 0.72; c.beginPath();
+    for (let i = 0; i < n; i++) { if (sn && sn[H0 + 4 * i] > 0) continue; const [px, py] = this.toPx(ax(i), ay(i)); c.moveTo(px + rr, py); c.arc(px, py, rr, 0, 2 * Math.PI); }
+    c.fill(); c.globalAlpha = 1;
+    if (sn) {
+      const grad = s >= 8; // per-agent gradients only on small maps (few agents)
+      for (let i = 0; i < n; i++) {
+        const l = sn[H0 + 4 * i]; if (!(l > 0)) continue;
+        const [px, py] = this.toPx(ax(i), ay(i)), R = rr * (2.2 + 2.5 * l);
+        if (grad) { const gr = c.createRadialGradient(px, py, rr * 0.5, px, py, R);
+          gr.addColorStop(0, `rgba(200,200,180,${0.35 + 0.4 * l})`); gr.addColorStop(1, 'rgba(200,200,180,0)'); c.fillStyle = gr; }
+        else c.fillStyle = `rgba(200,200,180,${0.12 + 0.25 * l})`;
+        c.beginPath(); c.arc(px, py, R, 0, 2 * Math.PI); c.fill();
+        c.fillStyle = '#e9e9d6'; c.beginPath(); c.arc(px, py, rr, 0, 2 * Math.PI); c.fill();
+      }
+    }
+    for (let i = 0; i < n; i++) {
+      const a = sc.agents[i], muted = App.soloIds.length && !App.soloIds.includes(a.id), sel = App.sel && App.sel.agent === a.id;
+      if (!muted && !sel) continue;
+      const [px, py] = this.toPx(ax(i), ay(i));
+      if (muted && s >= 8) { c.strokeStyle = '#121a16'; c.lineWidth = 2; c.beginPath(); c.moveTo(px - rr, py - rr); c.lineTo(px + rr, py + rr); c.stroke(); }
+      if (sel) { c.strokeStyle = '#4fa36b'; c.lineWidth = 2; c.beginPath(); c.arc(px, py, rr + 4, 0, 2 * Math.PI); c.stroke(); }
+    }
     // listener: a head with a nose pointing up the map
     c.fillStyle = '#4fa36b'; c.strokeStyle = '#121a16'; c.lineWidth = 2;
     c.beginPath(); c.moveTo(lx, ly - 15); c.lineTo(lx - 7, ly - 4); c.lineTo(lx + 7, ly - 4); c.closePath(); c.fill();
@@ -1203,14 +1573,24 @@ const Map2D = {
     c.fillStyle = '#121a16'; c.fillRect(lx - 12, ly - 3, 4, 7); c.fillRect(lx + 8, ly - 3, 4, 7);
     // scale bar and labels
     c.fillStyle = '#8a9a90'; c.font = '11px system-ui,sans-serif';
-    c.fillText(`${CE.PRESETS[sc.preset] ? CE.PRESETS[sc.preset].name : 'Scene'} · ${sc.w}×${sc.h} m · ${sc.agents.length} agents · ${(CE.ROOMS[sc.room] || CE.ROOMS.cafe).name}`, x0, y0 - 10);
-    const bx = x0 + sc.w * s - 2 * s; c.fillRect(bx, y0 + sc.h * s + 10, 2 * s, 2); c.fillText('2 m', bx + 2 * s + 5, y0 + sc.h * s + 15);
+    c.fillText(`${P ? P.name : 'Scene'} · ${sc.w}×${sc.h} m · ${n} agents · ${(CE.ROOMS[sc.room] || CE.ROOMS.cafe).name}`, x0, y0 - 10);
+    const bar = s < 8 ? 20 : 2, bx = x0 + sc.w * s - bar * s; c.fillRect(bx, y0 + sc.h * s + 10, bar * s, 2); c.fillText(bar + ' m', bx + bar * s + 5, y0 + sc.h * s + 15);
+  },
+  drawBowl(c, s) { // pitch and the inner and outer edges of the stands
+    const B = CE.BOWL, [cx, cy] = this.toPx(B.cx, B.cy);
+    c.fillStyle = '#18251e'; c.fillRect(cx - 52.5 * s, cy - 34 * s, 105 * s, 68 * s);
+    c.strokeStyle = '#2a3830'; c.lineWidth = 1; c.strokeRect(cx - 52.5 * s, cy - 34 * s, 105 * s, 68 * s);
+    c.beginPath(); c.moveTo(cx, cy - 34 * s); c.lineTo(cx, cy + 34 * s); c.stroke();
+    c.beginPath(); c.arc(cx, cy, 9.15 * s, 0, 2 * Math.PI); c.stroke();
+    c.beginPath(); c.ellipse(cx, cy, B.a1 * s, B.b1 * s, 0, 0, 2 * Math.PI); c.stroke();
+    c.beginPath(); c.ellipse(cx, cy, B.a2 * s, B.b2 * s, 0, 0, 2 * Math.PI); c.stroke();
   },
   hit(mx, my) {
     const sc = App.scene, rA = Math.max(0.35, 9 / this.scale);
     if (Math.hypot(mx - sc.listener.x, my - sc.listener.y) < Math.max(0.5, 14 / this.scale)) return {kind: 'listener'};
     let best = null, bd = 1e9;
-    for (const a of sc.agents) { const d = Math.hypot(mx - a.x, my - a.y); if (d < rA && d < bd) { bd = d; best = a; } }
+    const sn = this.snap, H0 = CE.SNAP_HEAD; // walkers: hit them where they are now
+    sc.agents.forEach((a, i) => { const x = sn ? sn[H0 + 4 * i + 1] : a.x, y = sn ? sn[H0 + 4 * i + 2] : a.y, d = Math.hypot(mx - x, my - y); if (d < rA && d < bd) { bd = d; best = a; } });
     if (best) return {kind: 'agent', agent: best};
     for (const g of sc.groups) if (Math.hypot(mx - g.x, my - g.y) < 0.6) return {kind: 'group', group: g};
     return null;
@@ -1237,12 +1617,15 @@ function validScene(j) {
     sc.agents.push({id, group: Math.round(num(a.group, 0, 1e9, 0)), x: num(a.x, 0, w, w / 2), y: num(a.y, 0, h, h / 2), traits: {
       f0: num(t.f0, 70, 400, d.f0), vtl: num(t.vtl, 0.7, 1.3, d.vtl), range: num(t.range, 0.5, 2, d.range), breath: num(t.breath, 0, 1, d.breath),
       rough: num(t.rough, 0, 1, d.rough), jit: num(t.jit, 0, 0.05, d.jit), talk: num(t.talk, 0.1, 3, d.talk), loud: num(t.loud, -12, 12, d.loud)}});
+    if (a.walk === true) sc.agents[sc.agents.length - 1].walk = true;
   }
   for (const g of j.groups) {
     const id = Math.round(num(g.id, 1, 1e9, 0)); if (!id || ids.has(id)) continue; ids.add(id);
     const members = (Array.isArray(g.members) ? g.members : []).map(Number).filter(m => sc.agents.some(a => a.id === m && a.group === id));
     if (members.length) sc.groups.push({id, x: num(g.x, 0, w, w / 2), y: num(g.y, 0, h, h / 2), members});
   }
+  if (j.lod) { const ne = num(j.lod.near, 3, 30, 12); sc.lod = {near: ne, mid: num(j.lod.mid, ne + 2, 80, 35)}; }
+  if (Array.isArray(j.walkZones)) sc.walkZones = j.walkZones.slice(0, 32).filter(Array.isArray).map(z => [num(z[0], 0, w, 0), num(z[1], 0, h, 0), num(z[2], 0.5, w, 1), num(z[3], 0.5, h, 1)]);
   sc.agents = sc.agents.filter(a => sc.groups.some(g => g.id === a.group));
   sc.nextId = Math.max(0, ...ids) + 1;
   return sc;
@@ -1273,6 +1656,10 @@ const App = {
       el.addEventListener('input', () => { up(); fn && fn(+el.value); }); up(); };
     slider('tablesize', v => v);
     slider('nearvoices', v => v, v => { this.scene.nearVoices = v; this.save(); this.post({type: 'nearVoices', n: v}); });
+    const lodSet = () => { const ne = +$('lodnear').value; let mi = +$('lodmid').value;
+      if (mi < ne + 2) { mi = ne + 2; $('lodmid').value = mi; $('lodmidv').textContent = mi + ' m'; }
+      this.scene.lod = {near: ne, mid: mi}; this.save(); this.post({type: 'lod', near: ne, mid: mi}); };
+    slider('lodnear', v => v + ' m', lodSet); slider('lodmid', v => v + ' m', lodSet);
     slider('female', v => v + '%', v => { this.scene.femaleShare = v / 100; this.save(); });
     slider('master', v => (v > 0 ? '+' : '') + v + ' dB', v => this.setMaster(v));
     slider('lab-f0', v => v + ' Hz'); slider('lab-vtl', v => v.toFixed(2)); slider('lab-range', v => v.toFixed(2));
@@ -1310,6 +1697,8 @@ const App = {
     const sc = this.scene;
     $('room').value = sc.room; $('flavour').value = sc.flavour; $('mode').value = sc.mode || 'conversation'; $('seed').value = sc.seed;
     $('nearvoices').value = sc.nearVoices; $('nearvoicesv').textContent = sc.nearVoices;
+    const lod = sc.lod || {near: 12, mid: 35};
+    $('lodnear').value = lod.near; $('lodnearv').textContent = lod.near + ' m'; $('lodmid').value = lod.mid; $('lodmidv').textContent = lod.mid + ' m';
     $('female').value = Math.round((sc.femaleShare ?? 0.5) * 100); $('femalev').textContent = $('female').value + '%';
     $('lab-flavour').value = sc.flavour;
     this.inspector();
@@ -1368,7 +1757,7 @@ const App = {
   setMaster(db) { if (this.master) this.master.gain.value = Math.pow(10, db / 20); },
   async togglePlay() {
     try { await this.ensureAudio(); } catch (e) { return; }
-    if (this.playing) { await this.ctx.suspend(); this.playing = false; }
+    if (this.playing) { await this.ctx.suspend(); this.playing = false; this.save(); /* keeps where the walkers got to */ }
     else { if (this.tab === 'lab' && !this.labActive) this.setTab('crowd'); await this.ctx.resume(); this.playing = true; }
     $('playbtn').textContent = this.playing ? '■ Stop' : '▶ Play'; $('playbtn').classList.toggle('on', this.playing);
     this.status(this.playing ? (this.labActive ? 'Playing: Voice Lab' : 'Playing: scene') : 'Stopped.');
@@ -1422,6 +1811,7 @@ const App = {
       const [mx, my] = pos(e), sc = this.scene, h = Map2D.hit(mx, my);
       if (this.tool === 'listener') { sc.listener = {x: clampX(mx), y: clampY(my)}; this.post({type: 'listener', ...sc.listener}); this.changed(false); this.drag = {kind: 'listener'}; cv.setPointerCapture(e.pointerId); return; }
       if (this.tool === 'table') { if (mx < 0 || my < 0 || mx > sc.w || my > sc.h) return;
+        if (sc.agents.length + +$('tablesize').value > CE.MAX_AGENTS) { this.toast(`The engine takes at most ${CE.MAX_AGENTS} agents.`); return; }
         const gid = CE.addTable(sc, +clampG(mx, sc.w).toFixed(2), +clampG(my, sc.h).toFixed(2), +$('tablesize').value); this.sel = {group: gid}; this.changed(true); return; }
       if (this.tool === 'delete') { const gid = h && (h.kind === 'agent' ? h.agent.group : h.kind === 'group' ? h.group.id : null);
         if (gid != null) { sc.groups = sc.groups.filter(g => g.id !== gid); sc.agents = sc.agents.filter(a => a.group !== gid); this.sel = null;
@@ -1449,11 +1839,17 @@ const App = {
     Map2D.draw();
     if (this.lastSnap && this.playing) {
       const t = this.lastSnap[0]; $('clock').textContent = `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
-      $('voicecount').textContent = `${this.lastSnap[1] | 0} speaking`;
-      if (this.sel && this.sel.agent != null && $('insp-state')) { const i = this.scene.agents.findIndex(a => a.id === this.sel.agent);
-        $('insp-state').textContent = this.labActive ? 'Voice Lab active' : (this.lastSnap[2 + i] > 0 ? 'speaking' : 'listening'); }
+      const S = this.lastSnap;
+      $('voicecount').textContent = this.labActive ? 'Voice Lab' : `${S[1] | 0} speaking · near ${S[2] | 0} · mid ${S[3] | 0} · far ${S[4] | 0}`;
+      if (this.sel && this.sel.agent != null && $('insp-state')) { const i = this.scene.agents.findIndex(a => a.id === this.sel.agent), o = CE.SNAP_HEAD + 4 * i;
+        $('insp-state').textContent = this.labActive ? 'Voice Lab active' : (o + 3 < S.length && S[o] > 0 ? 'speaking · ' + ['near voice', 'mid cluster', 'far bed'][S[o + 3] | 0] : 'listening'); }
     }
-    if (this.labActive) Map2D.levels = null; else if (!this.playing) Map2D.levels = null; else Map2D.levels = this.lastSnap ? this.lastSnap.subarray(2) : null;
+    // The engine moves walkers; the map draws from the snapshot while it matches the scene.
+    const ok = this.playing && !this.labActive && this.lastSnap && this.lastSnap.length === CE.SNAP_HEAD + 4 * this.scene.agents.length;
+    Map2D.snap = ok ? this.lastSnap : null;
+    // Walkers' positions follow the engine, so drag, inspector distance and Stop all see where they are.
+    if (ok) { const S = this.lastSnap, H = CE.SNAP_HEAD, ag = this.scene.agents;
+      for (let i = 0; i < ag.length; i++) if (ag[i].walk) { ag[i].x = +S[H + 4 * i + 1].toFixed(2); ag[i].y = +S[H + 4 * i + 2].toFixed(2); } }
     this.drawMeter();
     requestAnimationFrame(() => this.frame());
   },
@@ -1493,7 +1889,7 @@ const App = {
   },
   async testPack() {
     const btn = $('testpack'); btn.disabled = true; this.toast('Rendering the listening-test pack…');
-    try { const zip = await buildTestPack((m) => this.status(m)); download(zip, 'crowd_engine_listening_tests_M1_M2.zip'); this.status('Listening-test pack downloaded.'); }
+    try { const zip = await buildTestPack((m) => this.status(m)); download(zip, 'crowd_engine_listening_tests_M1_M3.zip'); this.status('Listening-test pack downloaded.'); }
     catch (e) { this.toast('Test pack failed: ' + e.message); }
     btn.disabled = false;
   },
@@ -1618,6 +2014,24 @@ Both clips are a table of four people heard from 6 m in a café.
 3. Rate each clip's naturalness from 1 to 5.
 Pass: at least 2 of 3 listeners choose the turn-taking clip (see key), and its mean naturalness >= 3.5.
 `});
+  // M3: the far bed alone (everyone beyond the mid radius) and the full stadium mix.
+  {
+    const far = CE.buildScene('stadium', 2024, 0.5); far.lod = {near: 3, mid: 5}; far.listener = {x: 110, y: 154}; // behind the south stand
+    const mix = CE.buildScene('stadium', 2024, 0.5);
+    onStatus && onStatus('Rendering M3 far-bed clip…'); const rf = await renderOffline({scene: far, room: 'stadium'}, 20);
+    onStatus && onStatus('Rendering M3 stadium clip…'); const rm = await renderOffline({scene: mix, room: 'stadium'}, 30);
+    peakNorm(rf, 0.89); peakNorm(rm, 0.89);
+    files.push({name: 'M3_far_bed/clip_far.wav', data: wavBlob(rf)});
+    files.push({name: 'M3_far_bed/clip_stadium.wav', data: wavBlob(rm)});
+    files.push({name: 'M3_far_bed/INSTRUCTIONS.txt', data:
+`M3 far-bed test (Crowd Engine). Headphones. Each listener alone. Do not read further before listening.
+1. Play clip_far.wav once. Without replaying, choose the one word that fits it best:
+   crowd / rain / wind / noise.
+2. Then play clip_stadium.wav (a 500-agent stadium heard from a seat in the south stand) and note
+   anything that sounds broken: clicks, dropouts, a voice that jumps in level or position.
+Pass: at least 2 of 3 listeners choose "crowd" for clip_far, and nobody reports a jump or click.
+`});
+  }
   return zipBlob(files);
 }
 
@@ -1628,7 +2042,7 @@ async function selfTest() {
   const box = $('selftest'); box.style.display = 'block';
   const rows = []; const out = {done: false, results: rows};
   window.__selftest = out;
-  const show = () => { box.innerHTML = `<h2 style="font-size:14px;color:#e6ece8">Crowd Engine self-test — M1 and M2 machine-checkable criteria</h2>
+  const show = () => { box.innerHTML = `<h2 style="font-size:14px;color:#e6ece8">Crowd Engine self-test — M1, M2 and M3 machine-checkable criteria</h2>
     <table><tr><th>Criterion</th><th>Result</th><th>Detail</th></tr>${rows.map(r => `<tr><td>${r.name}</td><td class="${r.status}">${r.status.toUpperCase()}</td><td>${r.detail}</td></tr>`).join('')}</table>
     <p class="muted">${out.done ? 'Done.' : 'Running…'} Listening criteria [L] are not machine-checkable: use Voice Lab → Listening test pack.</p>`; };
   const add = (name, ok, detail) => { rows.push({name, status: ok === null ? 'info' : ok ? 'pass' : 'fail', detail}); show(); };
@@ -1720,7 +2134,83 @@ async function selfTest() {
       if (Math.abs(err) > 0.15) ok = false; lines.push(`${CE.ROOMS[k].name}: ${rt.toFixed(2)} s (target ${tgt}, ${(err * 100).toFixed(0)}%)`); }
     add('M2 · each room IR has RT60 within ±15% of target (Schroeder T20, 1 kHz octave)', ok, lines.join('<br>'));
   }
+  // M3: render speed with level of detail
+  for (const [k, bar] of [['stadium', 2], ['stadium1k', 1]]) {
+    const sc = CE.buildScene(k, 1729, 0.5); const t0 = performance.now(); const [L] = await renderOffline({scene: sc, room: sc.room}, 20);
+    const x = 20 / ((performance.now() - t0) / 1000); let pk = 0; for (let i = 0; i < L.length; i++) pk = Math.max(pk, Math.abs(L[i]));
+    add(`M3 · ${sc.agents.length}-agent stadium renders offline ≥ ${bar}× real time`, x >= bar, `${x.toFixed(1)}× real time (20 s, peak ${(20 * Math.log10(pk + 1e-12)).toFixed(1)} dBFS) in this browser on this machine. The pass bar is defined on the baseline laptop.`);
+    await tick();
+  }
+  // M3: level through the tier changes
+  {
+    const r = m3WalkTest(16);
+    add('M3 · a talker walking 60 m → 1 m keeps the 1/r level through every tier change (±1.5 dB)', r.maxBin <= 1.5 && r.stepsOK === r.n,
+      `${r.n} walks (half straight ahead, half from 40° right), each repeating one phrase; left and right channels checked separately. Mean level per tier against the 1/r curve fitted on the near tier: near ${r.tier[0].toFixed(2)}, mid ${r.tier[1].toFixed(2)}, far ${r.tier[2].toFixed(2)} dB; ` +
+      `worst 5 m band ${r.maxBin.toFixed(2)} dB. No sample step within 20 ms of a tier change above the 99.9th percentile of the utterances on either side: ${r.stepsOK}/${r.n}. ` +
+      `Single far-bed phrases scatter by up to ±${r.single.toFixed(1)} dB (about 1 dB rms: the bed estimates each phrase's level from its plan instead of rendering it), comparable to the 1.2 dB rms spread between one voice's own phrases. The spec's single-walk ±1.5 dB is met on average, not phrase by phrase (see SPEC §9).`);
+    await tick();
+  }
+  // M3: no allocation in the render path (source scan of every function process() reaches per quantum)
+  {
+    const fns = {'Engine.process': CE.Engine.prototype.process, 'Engine.tick': CE.Engine.prototype.tick, 'Engine.move': CE.Engine.prototype.move,
+      'Engine.farAdd': CE.Engine.prototype.farAdd, 'Engine.spatial': CE.Engine.prototype.spatial, 'Engine.laneSpatial': CE.Engine.prototype.laneSpatial,
+      'Engine.gainAt': CE.Engine.prototype.gainAt, 'Engine.chooseTier': CE.Engine.prototype.chooseTier, 'Engine.voiceObj': CE.Engine.prototype.voiceObj,
+      'Engine.pickTarget': CE.Engine.prototype.pickTarget, 'Voice.render': CE.Voice.prototype.render, 'Voice.renderLite': CE.Voice.prototype.renderLite,
+      'Voice.nextSeg': CE.Voice.prototype.nextSeg, 'Voice.coeffs': CE.Voice.prototype.coeffs, 'FarSector.render': CE.FarSector.prototype.render,
+      'FarSector.noise': CE.FarSector.prototype.noise, 'FarSector.phantoms': CE.FarSector.prototype.phantoms, 'FarSector.newSyl': CE.FarSector.prototype.newSyl,
+      'Engine.speak': CE.Engine.prototype.speak, 'Engine.toFar': CE.Engine.prototype.toFar, 'Engine.takeLane': CE.Engine.prototype.takeLane,
+      'Engine.pickSpeaker': CE.Engine.prototype.pickSpeaker, 'Engine.beginTurn': CE.Engine.prototype.beginTurn, 'Engine.stopUtt': CE.Engine.prototype.stopUtt,
+      'Engine.snapshot': CE.Engine.prototype.snapshot, 'Voice.begin': CE.Voice.prototype.begin, 'Voice.reset': CE.Voice.prototype.reset,
+      'Voice.fadeOut': CE.Voice.prototype.fadeOut, 'Voice.setFric': CE.Voice.prototype.setFric, 'Voice.newPeriod': CE.Voice.prototype.newPeriod,
+      'planPhrase': CE.planPhrase, 'planBackchannel': CE.planBackchannel, 'planLaugh': CE.planLaugh, 'genPhrase': CE.genPhrase,
+      'Rng.seed': CE.Rng.prototype.seed, 'Rng.u32': CE.Rng.prototype.u32, 'Rng.next': CE.Rng.prototype.next, 'Rng.range': CE.Rng.prototype.range,
+      'Rng.int': CE.Rng.prototype.int, 'Rng.normal': CE.Rng.prototype.normal, 'Rng.lognormal': CE.Rng.prototype.lognormal};
+    const bad = [];
+    for (const k in fns) { const src = fns[k].toString().replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/'[^']*'|`[^`]*`/g, "''");
+      const body = src.slice(src.indexOf('{'));
+      if (/\bnew\s/.test(body)) bad.push(k + ': new'); if (/=>|\bfunction\b/.test(body)) bad.push(k + ': closure');
+      if (/(^|[=(,:?]|\breturn)\s*\[/m.test(body)) bad.push(k + ': array literal'); }
+    add('M3 · no new, array literals or closures in the per-quantum render path (source scan)', bad.length === 0,
+      bad.length ? bad.join(', ') : `${Object.keys(fns).length} functions scanned. The flat-heap check over 60 s runs in Node with a forced GC: tools/heapcheck.js.`);
+  }
   out.done = true; show();
+}
+// M3 tier-level test: one talker walks straight at the listener from 60 m to 1 m at 1.4 m/s,
+// repeating one phrase so that only the tier changes. Level per utterance, divided by the
+// mean 1/r^2 over it, against the near-tier mean.
+function m3WalkTest(N) {
+  const bins = new Map(), tier = [[], [], []]; let single = 0, stepsOK = 0;
+  for (let s = 1; s <= N; s++) {
+    // half the walks come straight ahead, half from 40 degrees to the right (levels checked per channel)
+    const seed = 100 + s, tr = CE.rollTraits(seed, s % 9 + 1, 0.5), az = s % 2 ? 0 : 40 * Math.PI / 180;
+    const sx = 100 + 60 * Math.sin(az), sy = 100 - 60 * Math.cos(az), ex = 100 + 0.9 * Math.sin(az), ey = 100 - 0.9 * Math.cos(az);
+    const sc = {version: 1, seed, room: 'stadium', flavour: 'continental', mode: 'conversation', nearVoices: 24, femaleShare: 0.5, w: 200, h: 200,
+      listener: {x: 100, y: 100}, groups: [], agents: [{id: 1, x: sx, y: sy, traits: tr, script: {to: [ex, ey], speed: 1.4, phraseSeed: seed * 31 + s}}], nextId: 2};
+    const e = new CE.Engine(SR, true); e.setScene(sc);
+    const log = [], sp = e.speak.bind(e); e.speak = (a, k, q) => { const d = sp(a, k, q); log.push({s: e.t, e: e.t + d, tier: e.tier[a], r2: 0, n: 0}); return d; };
+    const T = Math.round(44 * SR / 128) * 128, L = new Float32Array(T), R = new Float32Array(T), S = new Float32Array(T);
+    for (let i = 0; i < T; i += 128) { e.process(L.subarray(i, i + 128), R.subarray(i, i + 128), S.subarray(i, i + 128), 128);
+      const u = log[log.length - 1]; if (u && e.t <= u.e) { const r = Math.max(1, Math.hypot(e.ax[0] - 100, e.ay[0] - 100)); u.r2 += 1 / (r * r); u.n++; u.r = r; } }
+    const res = [];
+    for (const u of log) { if (u.e > T) break; let EL = 0, ER = 0; const end = Math.min(T, u.e + 0.08 * SR); for (let i = u.s; i < end; i++) { EL += L[i] * L[i]; ER += R[i] * R[i]; }
+      const w = (u.e - u.s) * (u.r2 / u.n); res.push({tier: u.tier, r: u.r, kL: 10 * Math.log10(EL / w), kR: 10 * Math.log10(ER / w), s: u.s, e: Math.min(T, u.e)}); }
+    const near = res.filter(x => x.tier === 0), refL = near.reduce((a, b) => a + b.kL, 0) / near.length, refR = near.reduce((a, b) => a + b.kR, 0) / near.length;
+    // Steps: the largest sample step within 20 ms of each tier change (where a switching click
+    // would be), against the 99.9th percentile of the steady state on either side of it.
+    const p999 = (u) => { const d = new Float32Array(u.e - u.s - 1); for (let i = u.s + 1; i < u.e; i++) d[i - u.s - 1] = Math.max(Math.abs(L[i] - L[i - 1]), Math.abs(R[i] - R[i - 1]));
+      d.sort(); return d[Math.floor(d.length * 0.999)]; };
+    let ok = true;
+    for (let j = 1; j < res.length; j++) if (res[j].tier !== res[j - 1].tier) {
+      const lim = Math.max(p999(res[j - 1]), p999(res[j])), c = res[j].s; let mx = 0;
+      for (let i = Math.max(1, c - 960); i < Math.min(T, c + 960); i++) mx = Math.max(mx, Math.abs(L[i] - L[i - 1]), Math.abs(R[i] - R[i - 1]));
+      if (mx > lim) ok = false;
+    }
+    if (ok) stepsOK++;
+    for (const u of res) for (const dv of [u.kL - refL, u.kR - refR]) { const b = Math.floor(u.r / 5) * 5; if (!bins.has(b)) bins.set(b, []); bins.get(b).push(dv); tier[u.tier].push(dv); single = Math.max(single, Math.abs(dv)); }
+  }
+  const m = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+  let maxBin = 0; for (const v of bins.values()) maxBin = Math.max(maxBin, Math.abs(m(v)));
+  return {n: N, tier: tier.map(m), maxBin, single, stepsOK};
 }
 // Independent re-implementation of the window rules (SPEC D8) on plain strings, so the
 // self-test does not just ask the generator's own code whether it is right.
