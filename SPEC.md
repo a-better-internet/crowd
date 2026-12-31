@@ -1,8 +1,9 @@
 # Crowd Engine — Specification
 
-Status: **M1–M3 approved for build (2026-12-31).** The user chose "Build M1 and M2", then
-"Start M3 now" (taken as approval of the M3 section). Decisions D1–D16 and D18 apply as
-written, with the amendments in §8 (M1–M2) and §9 (M3). Everything for M4–M6 stays **PROPOSED**. Open questions the user has not answered use the defaults listed in §8. Source: `docs/Crowd_Engine_Brief.pdf` (Dec 2026). Project rules: `CLAUDE.md`.
+Status: **M1–M4 approved for build (2026-12-31).** The user chose "Build M1 and M2", then
+"Start M3 now" and "Start M4 now" (each taken as approval of that milestone's section).
+Decisions D1–D16 and D18 apply as written, with the amendments in §8 (M1–M2), §9 (M3) and
+§10 (M4). Everything for M5–M6 stays **PROPOSED**. Open questions the user has not answered use the defaults listed in §8. Source: `docs/Crowd_Engine_Brief.pdf` (Dec 2026). Project rules: `CLAUDE.md`.
 
 ---
 
@@ -402,7 +403,9 @@ rings on the map.
 Deliverable: mood field (D14), all 5 events, reactions (D16), event timeline with record,
 mood colours on the map.
 
-- [M] **Sweep.**
+- [M] ✅ **Sweep.** *(Self-test: sectors N 14 m 0.2 s … S 111 m 3.3 s, all in their window and
+  in order; mix +27 dB within 8 s, peak −11 dBFS, +0.7 dB over baseline at 3τ. Sector level is measured on the
+  engine's source power per sector, the total on the rendered audio; see §10.)*
   1. Drop a Goal event in the north stand of the 500-agent stadium.
   2. Measure the onset in each of 8 sectors, defined as when the sector's level rises
      6 dB above its pre-event level.
@@ -410,16 +413,19 @@ mood colours on the map.
      within ±20% of d/v, plus a 0.5 s allowance.
   4. The total level must rise ≥ 12 dB within 8 s, then return within 3 dB of baseline
      within 3τ.
-- [M] Hush in the restaurant: speech activity within 5 m of the event drops ≥ 80% before
-  it drops at 15 m. Activity recovers after attention decays.
-- [M] The same seed and timeline give a bit-identical render, both when events are placed
-  live and when they are placed on the timeline.
-- [L] **Reaction identification.**
+- [M] ✅ Hush in the restaurant: speech activity within 5 m of the event drops ≥ 80% before
+  it drops at 15 m. Activity recovers after attention decays. *(8 seeds pooled: −80% within 5 m
+  at 1.7 s; first −30% at 13–17 m at 5.9 s; both back to 70% at 13.6 s. "Drops at 15 m" is
+  read as a 30% fall; see §10.)*
+- [M] ✅ The same seed and timeline give a bit-identical render, both when events are placed
+  live and when they are placed on the timeline. *(Café, a Joke sent live mid-render and the
+  same Joke on the timeline at the engine's stamp: identical; timeline twice: identical.)*
+- [L] ⏳ **Reaction identification.** *(Pack: `M4_reactions/`, 20 clips at 6 m.)*
   1. 20 clips (laugh, cheer, gasp, scream, 5 variations each) in random order.
   2. Forced choice from laugh / cheer / gasp / scream / other.
   3. **Pass:** ≥ 80% correct per type across listeners. Mean "convincing" rating
      ≥ 3 / 5 at 5 m or more. Close range is expected to be weaker (risk R4).
-- [L] Stadium Goal: ≥ 2 of 3 listeners describe the result unprompted as starting on one
+- [L] ⏳ Stadium Goal *(pack: `M4_goal/`)*: ≥ 2 of 3 listeners describe the result unprompted as starting on one
   side and moving round.
 
 ### M5 — Ship
@@ -738,3 +744,194 @@ LOD exists to avoid.
 - Near-voice stealing for dense user scenes.
 - A live CPU / `renderCapacity` readout (§5) is not built.
 - Speed on the baseline laptop; Firefox and Safari untested.
+
+---
+
+## 10. M4 build record (2026-12-31)
+
+### What was built
+- **Mood field (D14).**
+  - Energy, feeling and attention per agent, updated at 20 Hz (every 2,400 samples).
+  - Each agent relaxes to the scene baseline with τ 5–120 s (default 20 s). Attention decays
+    with τ 8 s.
+  - Contagion pulls each agent toward the mean of its neighbours within 6 m at 0.3/s. Neighbours
+    are found through a uniform grid of 4 m cells, larger on maps above 6,400 cells.
+- **Events.**
+  - Goal, Joke, Crash, Danger and Hush, with the D14 defaults for v and d₀. Each event has its
+    own front speed (1–60 m/s) and strength (0.2–2×).
+  - Each agent is hit at d/v plus a lognormal delay (median 300 ms, σ 0.45). The delay is hashed
+    from seed, agent and event, so no agent stream is used.
+  - The impulse is strength / (1 + d/d₀). A Joke reaches 12 m.
+- **Reactions (D16).** New planners:
+  - Cheer: a sustained O / a / E / u with a rising F0 and 5–6 Hz vibrato, often with a w/j onset.
+  - Gasp: 300 ms of aspiration through an open vowel.
+  - Scream: F0 400–900 Hz, roughness 0.8.
+  - Call: a short raised phrase.
+- **Reaction scripts:**
+  - Goal: a cheer, repeated while energy stays high, with calls mixed in.
+  - Joke: a laugh.
+  - Crash: a gasp. The raised energy then lifts voices.
+  - Danger: a scream near the event, a call further out. Where the impulse is above 0.12,
+    agents flee directly away from it, up to 8–20 m (shorter the further away they are), at
+    3× their walking pace. They keep calling while feeling is negative and energy is high.
+    Walkers walk on afterwards.
+  - Hush: attention rises and talk stops (see below). Current talk is cut where attention
+    tops 0.6.
+  - A reaction cuts in over a phrase or backchannel; the group's conversation waits for it.
+- **Mood drives the voice (D12).** The mapping is in the amendment below.
+  - Shout above energy 0.75: F1 +15% and a flatter tilt.
+  - Positive feeling raises the chance of a laugh (×2.5 at +1). Negative feeling lowers it and
+    roughens the voice.
+- **Lombard (D12).** +0.4 dB per dB of the level that other talkers within 6 m make at the
+  agent, over one talker at 1 m (a table mate), capped at +8 dB. Chat at a table therefore
+  does not escalate, but a roar around the agent does.
+- **Timeline and live events (D18).**
+  - The scene holds the baseline `mood` and `timeline: [{id, type, t, x, y, v, s}]`, up to 64
+    events.
+  - While playing, clicking the map with an event type sends the event live. The engine stamps
+    it on the next 512-sample boundary and sends the time back.
+  - With Record on, the stamped event joins the timeline, so the take re-renders exactly.
+  - While stopped, a click adds the event to the timeline at the playhead.
+  - Markers can be dragged in time and deleted. Rewind restarts scene time at 0.
+  - Scene time runs on through edits during play.
+- **Map.**
+  - Agents are coloured by mood: feeling runs red-orange → neutral → green; energy sets
+    brightness and size. They are drawn in 28 batched colour bins.
+  - Each event shows a marker and an expanding wavefront ring that fades with its falloff.
+  - The inspector shows energy, feeling and attention with bars.
+- **Controls.**
+  - Events section: 5 types, front speed, strength.
+  - Base energy, base feeling and calm-down sliders.
+  - Timeline bar with a playhead, Rewind, Record, Delete event and Clear.
+- **Self-test.** Three M4 rows: sweep, hush, and live-vs-timeline determinism. The allocation
+  scan now covers 51 functions.
+- **Listening-test pack.**
+  - `M4_reactions/`: 20 shuffled clips at 6 m in the restaurant, with a key.
+  - `M4_goal/`: a 40 s stadium Goal from the east stand.
+
+### Amendments to the decisions, with reasons
+- **D12 mapping is relative to neutral energy 0.25.**
+  - Pitch: +0.5 octave per unit of energy from neutral (+6 st across 0–1).
+  - Pitch range: ×(0.7 + 1.1e)/0.975.
+  - Rate: ×(0.85 + 0.5e)/0.975.
+  - Level: 18·(e − 0.25) dB.
+  - The spans match the spec, but the end points move: pitch −1.5 → +4.5 st, range ×0.72 →
+    ×1.85, rate ×0.87 → ×1.38, level −4.5 → +13.5 dB.
+  - *Reason:* a calm, neutral scene must sound exactly as M1–M3 did, so the M1–M3 tests and
+    listening clips stay valid. Only the zero point moved.
+  - The total boost (mood + reaction kind + Lombard) is capped at +20 dB, the most D12 allows
+    (+12 dB, Lombard +8 dB).
+- **Extra level per reaction kind:** cheer +4 dB, call +6 dB (like D15's callers), scream
+  +8 dB. A gasp ignores the mood level, because it is an inhale.
+  - *Reason:* these are shouted by nature.
+  - Cheer and scream segments are scaled by √(base F0 / F0). The source puts out one pulse per
+    period, so a 900 Hz scream alone was about 17 dB hotter than its plan.
+  - Measured far-bed factors for each kind are in `FAR_KIND`, as for M3.
+- **Hush gate.** Each agent stays silent while its attention is above its own threshold,
+  0.08–0.45 (hashed).
+  - *Reason:* with a per-retry chance, hushed agents still started a phrase every second or
+    two, and the 80% drop could not be met.
+  - A threshold also gives the staged recovery of a real room: the most attentive listeners
+    are the last to resume.
+- **Goal: claps and chants are deferred to M5,** because they are props (D21). M4 has cheers
+  and calls.
+- **Hush criterion reading.** "Drops ≥ 80% within 5 m before it drops at 15 m" is measured as
+  follows:
+  - The time activity within 5 m first falls 80% must come before the time activity at
+    13–17 m first falls 30%.
+  - Activity must recover to 70% of its pre-event level in both rings within 30 s.
+  - Results are pooled over 8 seeds, because one restaurant has only about 4 talkers in each
+    ring.
+- **Sweep measurement.**
+  - A sector's level is the summed source power of its talkers (loudness × mood gain, squared),
+    taken from the engine, because the stereo mix cannot be split into sectors.
+  - Sectors are 45° around the bowl centre, the first centred on north. d is the mean distance
+    from the event to the sector's agents.
+  - The order check ignores pairs whose distances differ by less than 10%.
+  - The total rise and return are measured on the rendered mix with reverb.
+- **Stadium reverb send (a D13 / M3 calibration): room `rc` 8 → 30.**
+  - Direct sound and reverb are now equal at about 30 m (the revR distance), instead of about
+    8 m. The textbook critical distance for the bowl's volume and RT60 is about 37 m.
+  - *Reason:* with the old value, the reverb was 11 dB above the direct sound across the whole
+    far stand, which hid where a cheer came from. In a dry render the Goal clearly moves
+    right → centre → left; with the old send it barely moved.
+  - The M3 listening tests had not run yet, so no result is lost. The `M3_far_bed` clips change
+    with it.
+- **Output trim per scene (new).** The stadium presets start at −12 dB (500 agents) and
+  −14 dB (1,000 agents). Scenes saved before M4 take their preset's trim.
+  - *Reason:* chatter to full roar spans about 20 dB, and the export has no limiter.
+  - Measured over 3 seeds, a Goal peaks at −2 dBFS at worst. Calm stadium chatter sits at about
+    −45 to −35 dBFS RMS, depending on how close the nearest table is.
+- **Live edits keep runtime state.** A structural edit during play, such as adding a table or
+  changing the room, keeps by agent id:
+  - each agent's mood and pending reaction;
+  - where it walked or fled to, unless the edit moved it;
+  - the hit table of every wave in flight (matched by event id and time), so nobody is hit
+    twice.
+
+  An event added or moved into the past is aimed from its own start, skipping hits already
+  due. Unrecorded live events are sent along with every edit. *Reason:* adding a table must
+  not calm the stadium or stop a wave.
+- **Positions after a flight are runtime state, not scene data.** The map keeps drawing the
+  last snapshot after Stop (mood colours included). Rewind, export and a saved file start from
+  the authored seats, so a recorded take re-renders exactly. Walkers' positions are still saved
+  into the scene, as in M3. Snapshots carry a scene generation, so a stale one is never drawn
+  on a new scene.
+- **A new scene starts fresh.** Loading a preset or a file, re-rolling, or leaving the Voice
+  Lab rewinds scene time. Live events, mood and the selection do not carry over.
+- **Event pool: 64, not D3's 2,048.** The page refuses a 65th event, and the engine answers
+  "full" if one arrives anyway.
+- **Mood work runs in one quantum every 50 ms (D3 asked for 1/5 per tick).** It takes 0.48 ms
+  for 1,000 agents in Node; firing an event takes 0.57 ms. Both fit a 2.67 ms quantum
+  alongside rendering, so the work is not spread. Revisit if the baseline laptop shows
+  dropouts.
+- **Record is off by default (D18).** Live events played without Record are heard and drawn,
+  and they are listed as "live (not recorded)", but they are not saved or exported.
+
+### Reviewer findings (reviewer agent, after the build) and what happened
+
+| # | Finding | What happened |
+|---|---|---|
+| 1 | Fled positions were written into the authored scene on Stop, so a take did not re-render | Fixed: positions are runtime state; the map draws the last snapshot |
+| 2 | An edit during play put fled agents back; dragging a fled agent jumped; a fleeing walker stopped walking | Fixed: runtime position kept by id unless the edit moved the agent; drag uses the drawn position; walkers walk on |
+| 3 | A timeline rebuild could hit an agent twice | Fixed: waves in flight keep their hit tables by event id and time. Node check: 95 fleeing agents kept through two edits, no double hits |
+| 4 | Deleting an unrecorded live event left the wave running | Fixed |
+| 5 | `"constructor"` as an event type, room or preset crashed the engine | Fixed: own-property lookups (`CE.own`) in the engine and `validScene` |
+| 6 | Voice Lab kept the stadium trim; going back reset moods and burst pending hits; Rewind in the lab | Fixed: the lab resets trim; going back starts the scene afresh; Rewind in the lab says so |
+| 7 | A preset or file load carried live events, selection and mood over | Fixed: `newScene()` |
+| 8 | Events clip in small rooms | Measured. Stadium fixed by trim. Café and restaurant: still open, see below |
+| 9 | Array literal in `planScream`, missed by the scan; boxed doubles | Fixed. The scan now catches `[[`. The hush threshold is precomputed. `tools/heapcheck.js` now runs four events: 0.14 MB growth over 60 s |
+| 10 | Danger moved everyone at any distance or strength | Fixed: impulse > 0.12, distance scales with it, ×3 the agent's pace |
+| 11 | Scene edits dropped live events and pending reactions | Fixed (see 2–3) |
+| 12 | The 64-event limit failed silently | Fixed: refused with a message |
+| 13 | Live and reload order could differ with several events | Fixed: hits are applied in event-time order |
+| 14 | A stale snapshot could overwrite a new scene | Fixed: scene generation in the snapshot |
+| – | Scream onset could start under 400 Hz | Fixed: floor at 400 Hz |
+| – | Lombard added up to 8 dB to calm dense scenes | Fixed: reference is one talker at 1 m |
+| – | Hush test passed if 15 m never dropped | Fixed: the 15 m drop is required |
+| – | Determinism test was narrow | Widened: a timeline Crash plus a live Joke and a live Danger (with fleeing) |
+| – | Reaction clips could be told apart by level | Fixed: equal loudness (active RMS, peak capped) |
+| – | Timeline not keyboard-usable; Record had no `aria-pressed`; stale map hint; mood colours vanished on Stop | Fixed |
+| – | Sweep sector level is engine source power, not audio | Kept; needs your acceptance (below) |
+| – | Goal claps and chants; D3 pool and spreading | Recorded above (M5; 64 events; measured cost) |
+
+### Still open after M4
+- **Your acceptance:** the two criterion readings above (sweep sector level from the engine;
+  hush "drops at 15 m" as a 30% fall).
+- **Headroom in small rooms (decision needed).** A Goal or Danger one metre from the listener
+  in the café or restaurant peaks at +25 to +28 dBFS. Joke and Crash peak at −5 and +1.5 dBFS.
+  That is realistic, about 30 dB over chatter, but the export clips; it warns, and preview has
+  a soft clipper. Options:
+  - (a) a deterministic look-ahead peak limiter on export and preview (a spec change;
+    recommended);
+  - (b) lower small-room presets by about 20 dB, which buries normal chatter;
+  - (c) keep the warning and the master slider.
+- [L] Reaction identification and convincing rating (`M4_reactions/`), and the Goal moving
+  round (`M4_goal/`).
+- Claps and chants after a Goal: M5 props.
+- In a small room a Danger sends everyone to the walls (they stop 0.5 m from them). This is
+  fine for a "run" sound, but there are no exits or pathfinding (zones, D22).
+- Reaction clips are rendered at 6 m only. Close range (< 5 m) is expected to be weaker (R4).
+- Earlier items: listening tests M1–M3, baseline-laptop speed (this container's Chromium:
+  stadium 3.8×, 1k 2.6×, against 4.0× and 2.8× for the M3 build measured today), Firefox and
+  Safari, D22 painted zones, near-voice stealing, a CPU readout.

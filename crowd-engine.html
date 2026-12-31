@@ -29,7 +29,7 @@ footer{grid-area:bottom;border-top:1px solid var(--border);display:flex;gap:0;ov
 section{padding:10px 12px;border-bottom:1px solid var(--border)}
 footer section{border-bottom:none;border-right:1px solid var(--border);display:flex;flex-direction:column;gap:6px}
 h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 8px;font-weight:600}
-label.row{display:grid;grid-template-columns:96px 1fr 44px;align-items:center;gap:6px;margin:5px 0}
+label.row{display:grid;grid-template-columns:96px 1fr 50px;align-items:center;gap:6px;margin:5px 0}
 label.row .v{font-family:var(--mono);font-size:12px;text-align:right;color:var(--text)}
 label.row.sel{grid-template-columns:96px 1fr}
 #left label.row.sel{grid-template-columns:42px 1fr}
@@ -61,10 +61,18 @@ button:disabled{opacity:.45;cursor:default}
 #clock{font-family:var(--mono);font-size:18px}
 #meters{width:220px}
 #meter{width:196px;height:40px;background:var(--panel2);border:1px solid var(--border);border-radius:3px}
-#exportsec{flex:1}
 #progress{height:6px;background:var(--panel2);border:1px solid var(--border);border-radius:3px;overflow:hidden}
 #progress div{height:100%;width:0;background:var(--accent)}
-#timelinesec{width:260px}
+#timelinesec{flex:1;min-width:0}
+#exportsec{flex:0 0 330px}
+#tl{width:100%;height:52px;background:var(--panel2);border:1px solid var(--border);border-radius:3px;display:block;cursor:default;touch-action:none}
+.evtypes{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.evtypes button{padding:4px 2px;border-left:3px solid var(--c)}
+.evtypes button.on{background:#22302a;border-color:var(--c);box-shadow:inset 0 0 0 1px var(--c)}
+button.rec.on{background:#5a2a20;border-color:var(--neg)}
+.kv b{display:inline-block;width:40px;font-weight:400}
+.moodbar{display:inline-block;width:60px;height:6px;background:var(--panel2);border:1px solid var(--border);vertical-align:middle;margin-left:4px;position:relative}
+.moodbar i{position:absolute;top:0;bottom:0;background:var(--accent)}
 .inline{display:flex;gap:6px;align-items:center}
 .inline input[type=number]{width:72px}
 #selftest{position:fixed;inset:40px 60px;background:var(--panel);border:1px solid var(--accent);border-radius:6px;
@@ -81,7 +89,7 @@ button:disabled{opacity:.45;cursor:default}
 <body>
 <div id="app">
   <header>
-    <h1>Crowd Engine</h1><span class="tag">M1 Voice · M2 Groups · M3 Scale</span>
+    <h1>Crowd Engine</h1><span class="tag">M1 Voice · M2 Groups · M3 Scale · M4 Mood</span>
     <span class="status" id="status">Stopped. Press Play or Space to start audio.</span>
   </header>
 
@@ -96,6 +104,14 @@ button:disabled{opacity:.45;cursor:default}
       </div>
       <label class="row" title="How many agents sit at a new table."><span>Table size</span>
         <input type="range" id="tablesize" min="2" max="5" step="1" value="4"><span class="v" id="tablesizev">4</span></label>
+    </section>
+    <section>
+      <h2>Events</h2>
+      <div class="evtypes" id="evtypes"></div>
+      <label class="row" title="How fast the reaction travels through the crowd (the wavefront), in metres per second."><span>Front speed</span>
+        <input type="range" id="evspeed" min="1" max="60" step="1" value="30"><span class="v" id="evspeedv">30 m/s</span></label>
+      <label class="row" title="Event strength: scales how much it moves energy, feeling and attention."><span>Strength</span>
+        <input type="range" id="evstr" min="0.2" max="2" step="0.1" value="1"><span class="v" id="evstrv">1.0×</span></label>
     </section>
     <section>
       <h2>Scene presets</h2>
@@ -137,6 +153,12 @@ button:disabled{opacity:.45;cursor:default}
         <label class="row" title="Share of female registers when voices are rolled. Press Re-roll voices to apply."><span>Female share</span>
           <input type="range" id="female" min="0" max="100" step="5" value="50"><span class="v" id="femalev">50%</span></label>
         <div class="btns"><button id="rerollvoices" title="Give every agent new voice traits, using the female share above.">Re-roll voices</button></div>
+        <label class="row" title="Baseline energy the crowd relaxes back to (0 calm, 0.25 neutral, 1 frenzied)."><span>Base energy</span>
+          <input type="range" id="moode" min="0" max="1" step="0.05" value="0.25"><span class="v" id="moodev">0.25</span></label>
+        <label class="row" title="Baseline feeling the crowd relaxes back to (−1 upset, 0 neutral, +1 happy)."><span>Base feeling</span>
+          <input type="range" id="moodf" min="-1" max="1" step="0.05" value="0"><span class="v" id="moodfv">0.00</span></label>
+        <label class="row" title="Calm-down time: how long energy and feeling take to drift back to the baseline (time constant)."><span>Calm-down</span>
+          <input type="range" id="moodtau" min="5" max="120" step="1" value="20"><span class="v" id="moodtauv">20 s</span></label>
         <label class="row" title="Master output level (preview and export)."><span>Master</span>
           <input type="range" id="master" min="-24" max="12" step="1" value="0"><span class="v" id="masterv">0 dB</span></label>
       </section>
@@ -168,9 +190,9 @@ button:disabled{opacity:.45;cursor:default}
       </section>
       <section>
         <h2>Listening tests</h2>
-        <p class="muted small" style="margin-top:0">Renders the M1 and M2 listening-test clips with an answer key and instructions, as a ZIP.</p>
+        <p class="muted small" style="margin-top:0">Renders the M1–M4 listening-test clips with answer keys and instructions, as a ZIP.</p>
         <div class="btns"><button id="lab-clip" title="Download a 4 s WAV of this voice talking.">Download 4 s clip</button>
-        <button id="testpack" title="Render the M1 (20 clips) and M2 (A/B) listening-test pack.">Listening test pack</button></div>
+        <button id="testpack" title="Render the listening-test pack: M1 (20 clips), M2 (A/B), M3 (far bed), M4 (20 reactions and a stadium goal).">Listening test pack</button></div>
       </section>
     </div>
   </aside>
@@ -186,8 +208,15 @@ button:disabled{opacity:.45;cursor:default}
       <canvas id="meter" width="392" height="80" title="Master peak (bright) and RMS (dim), left and right. Near / mid / far stem meters arrive in M5."></canvas>
     </section>
     <section id="timelinesec">
-      <h2>Timeline</h2>
-      <p class="muted small" style="margin:0">Events (goal, joke, crash, danger, hush) and the event timeline arrive in M4. Distance stems and loop export arrive in M5.</p>
+      <h2>Event timeline</h2>
+      <canvas id="tl" tabindex="0" aria-label="Event timeline" title="Events in scene time. Drag a marker to move it in time; click one to select it (Delete removes it). Keys: up/down select, left/right move (shift: 1 s). The line is the playhead."></canvas>
+      <div class="inline">
+        <button id="rewind" title="Rewind: restart scene time at 0 so the timeline plays from the start.">⏮ Rewind</button>
+        <button id="record" class="rec" aria-pressed="false" title="Record: events you place while playing are added to the timeline at the time they happen.">● Record</button>
+        <button id="evdel" title="Remove the selected event from the timeline (Delete key).">Delete event</button>
+        <button id="evclear" title="Remove every event from the timeline.">Clear</button>
+        <span class="muted small" id="tlinfo"></span>
+      </div>
     </section>
     <section id="exportsec">
       <h2>Export</h2>
@@ -218,6 +247,7 @@ CE.SR = 48000;
 CE.MAX_AGENTS = 1000;
 CE.MAX_VOICES = 32;
 CE.MAX_GROUPS = 700;
+CE.MAX_EVENTS = 64;            // events on the timeline (and live ones) per scene
 CE.CTRL = 16;                  // control-rate subdivision for formant coefficients
 CE.DEBUG = false;
 
@@ -229,9 +259,22 @@ CE.ROOMS = {
   restaurant: {name:'Restaurant',   rt60:0.8, rc:3.0, dims:[20,14,3.5], predelay:0.006},
   hall:       {name:'Hall',         rt60:1.8, rc:4.0, dims:[30,20,9],   predelay:0.012},
   station:    {name:'Station',      rt60:3.0, rc:5.0, dims:[60,30,15],  predelay:0.020},
-  stadium:    {name:'Stadium bowl', rt60:2.5, rc:8.0, dims:[220,160,30],predelay:0.030, slap:[0.18,0.26], revR:30},
+  stadium:    {name:'Stadium bowl', rt60:2.5, rc:30.0, dims:[220,160,30],predelay:0.030, slap:[0.18,0.26], revR:30},
   street:     {name:'Street',       rt60:0.4, rc:6.0, dims:[40,12,15],  predelay:0.008, facade:12, revR:15},
 };
+
+// Events (D14): front speed v (m/s), falloff d0 (m), reach (m, joke only), and what they push.
+// de/df/da: impulse to energy, feeling, attention at full strength (scaled by 1/(1 + d/d0)).
+CE.EVENTS = {
+  goal:   {name:'Goal',   v:30, d0:60, reach:1e9, de:0.85, df:0.8,  da:0,    col:'#5cc07a'},
+  joke:   {name:'Joke',   v:4,  d0:5,  reach:12,  de:0.15, df:0.7,  da:0.4,  col:'#9fd38a'},
+  crash:  {name:'Crash',  v:20, d0:30, reach:1e9, de:0.6,  df:-0.5, da:0.3,  col:'#e0a03c'},
+  danger: {name:'Danger', v:8,  d0:25, reach:1e9, de:1.0,  df:-1.0, da:0.2,  col:'#e0603c'},
+  hush:   {name:'Hush',   v:3,  d0:15, reach:1e9, de:-0.3, df:0,    da:0.95, col:'#8ab4d0'},
+};
+CE.EVENT_KEYS = Object.keys(CE.EVENTS);
+// Lookups by names from scene files: own keys only ("constructor" is not an event or a room).
+const own = (o, k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k); CE.own = own;
 
 // Table layouts: [x, y, size]. Scenes are built from these plus the seed.
 CE.PRESETS = {
@@ -244,9 +287,9 @@ CE.PRESETS = {
   // Generated scenes: an oval bowl of stands around a 105x68 m pitch, the listener seated low
   // in the south stand. Groups of 2-5 sit along the rows; a few walkers use the aisles.
   stadium: {name:'Stadium 500', room:'stadium', w:220, h:160, listener:[110,124], flavour:'continental', tables:[],
-    gen:{type:'stadium', agents:500}, lod:{near:12, mid:35}},
+    gen:{type:'stadium', agents:500}, lod:{near:12, mid:35}, trim:-12},
   stadium1k: {name:'Stadium 1000', room:'stadium', w:220, h:160, listener:[110,124], flavour:'continental', tables:[],
-    gen:{type:'stadium', agents:1000}, lod:{near:12, mid:35}},
+    gen:{type:'stadium', agents:1000}, lod:{near:12, mid:35}, trim:-14},
 };
 // The bowl: stands run from the pitch edge plus 8 m out to plus 34 m (semi-axes in metres).
 CE.BOWL = {cx:110, cy:80, a1:60.5, b1:42, a2:86.5, b2:68};
@@ -283,7 +326,7 @@ class Rng {
   lognormal(median, sigma) { return median * Math.exp(sigma * this.normal()); }
 }
 CE.Rng = Rng; CE.hash3 = hash3;
-CE.STREAM = {AGENT:1, GROUP:2, TRAITS:3, IR:4, LAB:5, SHUFFLE:6, WALK:7, SCENE:8};
+CE.STREAM = {AGENT:1, GROUP:2, TRAITS:3, IR:4, LAB:5, SHUFFLE:6, WALK:7, SCENE:8, MOOD:9};
 
 /* ===================== 2. LANGUAGE GENERATOR ===================== */
 // Phoneme alphabet. Vowels 0-7, consonants 8-25.
@@ -600,6 +643,47 @@ function planLaugh(seg, rng, f0b, sr) {
 }
 CE.planBackchannel = planBackchannel; CE.planLaugh = planLaugh;
 
+// Reactions (D16). Utterance kinds: 1 phrase, 2 backchannel, 3 laugh, 4 cheer, 5 gasp, 6 scream, 7 call.
+const K_PHRASE = 1, K_BACK = 2, K_LAUGH = 3, K_CHEER = 4, K_GASP = 5, K_SCREAM = 6, K_CALL = 7;
+CE.KINDS = ['', 'phrase', 'backchannel', 'laugh', 'cheer', 'gasp', 'scream', 'call'];
+const CHEER_V = [4, 3, 2, 6]; // O a E u: "whoa", "aah", "yeah", "woo"
+// Cheer: a sustained open vowel, F0 rising into a held pitch with 5-6 Hz vibrato, falling at the end.
+function planCheer(seg, rng, f0b, sr) {
+  const ms = sr / 1000, vw = VF[CHEER_V[rng.int(4)]], dur = rng.range(800, 2200), rate = rng.range(5, 6.2);
+  const top = f0b * rng.range(1.55, 1.9), step = 1000 / rate / 4; let si = 0, t = 0;
+  const glide = rng.next() < 0.6; // a w/j onset ("woo", "yeah")
+  if (glide) { segPut(seg, si++, 45 * ms, 300, vw[1] < 1200 ? 650 : 2200, 2300, 3300, 0.7, 0.05, 0, 0, 0, f0b * 1.25, 0.03, 0, 0, 0.8, 0.012); t += 45 * ms; }
+  let k = 0;
+  for (let tt = 0; tt < dur && si < MAXSEG - 2; tt += step, k++) {
+    const p = tt / dur, rise = p < 0.35 ? 1.25 + (p / 0.35) * 0.75 : p > 0.85 ? 2 - (p - 0.85) / 0.15 * 0.3 : 2;
+    const vib = 1 + 0.035 * Math.sin(k * Math.PI / 2);
+    const f0 = Math.min(top, f0b * rise * 0.95) * vib, lev = Math.min(1, 0.6 + p * 2) * (p > 0.85 ? 1 - (p - 0.85) * 3 : 1);
+    // sqrt(f0b/f0): the source puts out one pulse per period, so a higher F0 alone would add level
+    segPut(seg, si++, step * ms, vw[0] * 1.1, vw[1], vw[2], vw[3], 1, 0.06, 0, 0, 0, f0, 0.04, 0, 0, 1.3 * lev * Math.sqrt(f0b / f0), 0.02); t += step * ms;
+  }
+  const P = CE.plan; P.nSeg = si; P.dur = t; P.nSyl = 0; return si;
+}
+// Gasp: a 300 ms inhaled noise through an open vowel tract; no voicing until the very end.
+function planGasp(seg, rng, f0b, sr) {
+  const ms = sr / 1000, vw = VF[rng.next() < 0.5 ? 3 : 4], d = rng.range(240, 360); let si = 0, t = 0;
+  segPut(seg, si++, d * 0.2 * ms, vw[0], vw[1], vw[2], vw[3], 0, 0.5, 0, 0, 0, f0b * 1.3, 0.02, 0, 0, 1.1, 0.03); t += d * 0.2 * ms;
+  segPut(seg, si++, d * 0.55 * ms, vw[0] * 0.9, vw[1], vw[2], vw[3], 0, 0.75, 0, 0, 0, f0b * 1.3, 0.04, 0, 0, 1.2, 0.02); t += d * 0.55 * ms;
+  segPut(seg, si++, d * 0.25 * ms, vw[0] * 0.8, vw[1], vw[2], vw[3], 0.15, 0.4, 0, 0, 0, f0b * 1.4, 0.03, 0, 0, 0.8, 0.04); t += d * 0.25 * ms;
+  const P = CE.plan; P.nSeg = si; P.dur = t; P.nSyl = 0; return si;
+}
+// Scream: high F0 (400-900 Hz), an open or front vowel, rough (the voice is set rough for it).
+function planScream(seg, rng, f0b, sr) {
+  const ms = sr / 1000, vi = rng.int(3), vw = VF[vi === 0 ? 3 : vi === 1 ? 2 : 0], dur = rng.range(600, 1500), step = 45;
+  const base = Math.max(400, Math.min(900, f0b * rng.range(2.8, 3.6))); let si = 0, t = 0, k = 0;
+  for (let tt = 0; tt < dur && si < MAXSEG - 1; tt += step, k++) {
+    const p = tt / dur, f0 = Math.max(400, base * (p < 0.2 ? 0.85 + 0.75 * p : 1 - 0.12 * Math.max(0, p - 0.6)) * (1 + 0.03 * rng.normal()));
+    const lev = p < 0.1 ? 0.6 + 4 * p : p > 0.85 ? 1 - (p - 0.85) * 4 : 1;
+    segPut(seg, si++, step * ms, vw[0] * 1.2, vw[1] * 1.05, vw[2], vw[3], 1, 0.12, 0, 0, 0, f0, 0.025, 0, 0, 1.6 * lev * Math.sqrt(f0b / f0), 0.01); t += step * ms; // as in planCheer
+  }
+  const P = CE.plan; P.nSeg = si; P.dur = t; P.nSyl = 0; return si;
+}
+CE.planCheer = planCheer; CE.planGasp = planGasp; CE.planScream = planScream;
+
 /* ===================== 3. VOICE SYNTHESIS ===================== */
 // Klatt-style cascade formant voice: Rosenberg glottal pulse + breath noise, four
 // cascaded resonators, a parallel frication branch for hisses and bursts.
@@ -634,7 +718,7 @@ class Voice {
     this.phase = 0; this.prevFlow = 0; this.hx1 = 0; this.hx2 = 0; this.hy1 = 0; this.hy2 = 0; this.flow = 0; this.perJit = 0; this.perShim = 1; this.sub = 0; this.tiltY = 0;
     this.ctr = 0; this.fade = 1; this.fadeStep = 0;
     this.gL = 0; this.gR = 0; this.gLt = 0; this.gRt = 0; this.dL = 0; this.dR = 0; this.airA = 0; this.airY = 0;
-    this.send = 0; this.dw = 0; this.env = 0; this.mute = 0; this.orphan = false;
+    this.send = 0; this.dw = 0; this.env = 0; this.mute = 0; this.orphan = false; this.f1k = 1;
     this.y1.fill(0); this.y2.fill(0); this.u1.fill(0); this.u2.fill(0); this.dline.fill(0);
   }
   // Traits: f0 (Hz, used by the planner), vtl factor, breath, rough, jitter, gain (linear)
@@ -658,12 +742,19 @@ class Voice {
     }
   }
   fadeOut(sec) { if (this.active) this.fadeStep = 1 / Math.max(1, sec * this.sr); }
+  // Per-utterance style (D12): a shout opens F1 by 15% and flattens the spectral tilt;
+  // negative feeling and screams roughen the voice.
+  style(f1k, shout, rough) {
+    this.f1k = f1k; this.F[0] *= f1k; this.Ft[0] *= f1k; this.coeffs();
+    if (shout) this.tiltA = Math.min(0.99, this.tiltA + 0.12);
+    if (rough > this.rough) this.rough = rough;
+  }
   nextSeg() {
     const s = this.seg, sr = this.sr;
     if (this.si < this.nSeg) {
       const o = this.si * SF, iv = 1 / this.vtl;
       this.left = Math.max(1, s[o + S_DUR] | 0);
-      this.Ft[0] = s[o + S_F1] * iv; this.Ft[1] = s[o + S_F2] * iv; this.Ft[2] = s[o + S_F3] * iv; this.Ft[3] = s[o + S_F4] * iv;
+      this.Ft[0] = s[o + S_F1] * iv * this.f1k; this.Ft[1] = s[o + S_F2] * iv; this.Ft[2] = s[o + S_F3] * iv; this.Ft[3] = s[o + S_F4] * iv;
       this.vat = s[o + S_VA]; this.aspt = s[o + S_ASP]; this.frt = s[o + S_FR]; this.f0t = s[o + S_F0];
       this.nas = s[o + S_NAS]; this.levt = s[o + S_LEV];
       this.cF = 1 - Math.exp(-CE.CTRL / (s[o + S_TAUF] * sr));
@@ -836,6 +927,9 @@ CE.buildScene = function (presetKey, seed, femaleShare) {
     femaleShare: femaleShare == null ? 0.5 : femaleShare, w: p.w, h: p.h, listener: {x: p.listener[0], y: p.listener[1]},
     groups: [], agents: [], nextId: 1};
   if (p.lod) sc.lod = {near: p.lod.near, mid: p.lod.mid};
+  // Output trim (dB): a stadium that erupts at a goal is 25 dB louder than its chatter, so its
+  // presets start lower to leave the headroom (the export has no limiter).
+  sc.trim = p.trim || 0; sc.mood = {energy: E_NEUTRAL, feeling: 0, tau: 20}; sc.timeline = []; sc.nextEv = 1;
   for (const t of p.tables) CE.addTable(sc, t[0], t[1], t[2]);
   if (p.gen && p.gen.type === 'stadium') CE.genStadium(sc, p.gen.agents);
   return sc;
@@ -880,7 +974,14 @@ CE.genStadium = function (sc, count) {
   }
 };
 
-const SNAP_HEAD = 5; CE.SNAP_HEAD = SNAP_HEAD;
+// Snapshot: [scene time, speaking, near, mid, far, scene generation] then per agent SNAP_STRIDE values:
+// [level, x, y, tier, energy, feeling, attention].
+const SNAP_HEAD = 6, SNAP_STRIDE = 7; CE.SNAP_HEAD = SNAP_HEAD; CE.SNAP_STRIDE = SNAP_STRIDE;
+// Mood (D12, D14). Energy 0.25 is neutral: the voice tables are relative to it, so a calm
+// scene sounds as M1-M3 did (Lombard adds level only where neighbours are louder than a table mate). Updates run at 20 Hz on a 4 m grid.
+const E_NEUTRAL = 0.25, MOOD_STEP = 2400, CELL = 4, MAX_CELLS = 6400, MAX_EV = 64;
+CE.E_NEUTRAL = E_NEUTRAL;
+const u01 = (a, b, c) => hash3(a, b, c) / 4294967296; // a uniform number that uses no agent stream
 class Engine {
   constructor(sr, dsp) {
     this.sr = sr; this.dsp = dsp !== false; this.t = 0;
@@ -899,6 +1000,19 @@ class Engine {
     this.tier = new Uint8Array(NA); this.band = new Uint8Array(NA); this.lane = new Int16Array(NA); this.farRate = new Float64Array(NA); this.farK = new Float64Array(NA); this.farU = new Float64Array(NA); this.farT0 = new Float64Array(NA);
     this.walk = new Uint8Array(NA); this.speed = new Float64Array(NA); this.tx = new Float64Array(NA); this.ty = new Float64Array(NA);
     this.rep = new Int32Array(NA); this.scr = new Uint8Array(NA); this.mrngs = []; this.zones = [];
+    // mood (D14): energy, feeling, attention, plus scratch for the 20 Hz update and Lombard gain
+    this.me = new Float64Array(NA); this.mf = new Float64Array(NA); this.ma = new Float64Array(NA);
+    this.nE = new Float64Array(NA); this.nF = new Float64Array(NA); this.gN = new Float64Array(NA); this.lomb = new Float64Array(NA);
+    this.uttG = new Float64Array(NA); this.reactAt = new Float64Array(NA); this.reactK = new Uint8Array(NA); this.reactN = new Uint8Array(NA);
+    this.cellHead = new Int32Array(MAX_CELLS); this.cellNext = new Int32Array(NA); this.cell = CELL; this.gw = 1; this.gh = 1;
+    this.trimG = 1; this.E0 = E_NEUTRAL; this.F0 = 0; this.tau = 20; this.W = 16; this.H = 10; this.sceneT0 = 0; this.moodNext = 0; this.hasScene = false;
+    // events: a fixed table; hitAt holds each agent's wavefront arrival per event slot
+    this.evT = new Float64Array(MAX_EV); this.evType = new Uint8Array(MAX_EV); this.evX = new Float64Array(MAX_EV); this.evY = new Float64Array(MAX_EV);
+    this.evV = new Float64Array(MAX_EV); this.evS = new Float64Array(MAX_EV); this.evId = new Int32Array(MAX_EV); this.evState = new Uint8Array(MAX_EV);
+    this.evLeft = new Int32Array(MAX_EV); this.evN = 0; this.hitAt = new Float64Array(MAX_EV * NA); this.outbox = null; this.hitDone = 0;
+    this.evOrd = new Uint8Array(MAX_EV); this.remap = new Int32Array(NA); this.hx = new Float64Array(NA); this.hy = new Float64Array(NA);
+    this.walk0 = new Uint8Array(NA); this.spd0 = new Float64Array(NA); this.hushT = new Float64Array(NA); this.gen = 0;
+    this.evLive = new Uint8Array(MAX_EV); this.hitTmp = new Float64Array(MAX_EV * NA); this.stTmp = new Uint8Array(MAX_EV); this.tTmp = new Float64Array(MAX_EV); this.idTmp = new Int32Array(MAX_EV); this.lvTmp = new Uint8Array(MAX_EV);
     this.uttKind = new Uint8Array(NA); this.talkSum = new Float64Array(NA); this.uttN = new Int32Array(NA); this.voiceOf = new Int16Array(NA); this.solo = new Uint8Array(NA);
     this.rngs = [];
     this.gHolder = new Int16Array(NG); this.gNext = new Int16Array(NG); this.gNextAt = new Float64Array(NG);
@@ -909,11 +1023,23 @@ class Engine {
     this.snap = new Float32Array(2);
     this.stats = null;
   }
-  setScene(sc) {
-    this.lab = null; this.seed = sc.seed | 0; this.flavour = CE.FLAVOURS[sc.flavour] || CE.FLAVOURS.continental;
+  setScene(sc, rewind) {
+    // Scene time runs on through live edits; it restarts only on rewind (and for a new engine).
+    // An edit keeps each agent's runtime state by id: mood, pending reactions and, where the
+    // edit did not move the agent, where it walked or fled to. Adding a table does not calm the crowd.
+    const keep = !rewind && this.hasScene && this.n ? new Map() : null;
+    if (keep) for (let i = 0; i < this.n; i++) keep.set(this.aid[i], i);
+    if (rewind || !this.hasScene) { this.sceneT0 = this.t; this.hitDone = this.t; } this.hasScene = true;
+    const K = keep ? {me: this.me.slice(0, this.n), mf: this.mf.slice(0, this.n), ma: this.ma.slice(0, this.n), ax: this.ax.slice(0, this.n), ay: this.ay.slice(0, this.n),
+      hx: this.hx.slice(0, this.n), hy: this.hy.slice(0, this.n), walk: this.walk.slice(0, this.n), tx: this.tx.slice(0, this.n), ty: this.ty.slice(0, this.n),
+      sp: this.speed.slice(0, this.n), rA: this.reactAt.slice(0, this.n), rK: this.reactK.slice(0, this.n), rN: this.reactN.slice(0, this.n)} : null;
+    this.trimG = Math.pow(10, (+sc.trim || 0) / 20); const md = sc.mood || {}; this.E0 = md.energy == null ? E_NEUTRAL : md.energy; this.F0 = md.feeling || 0; this.tau = md.tau || 20;
+    this.W = sc.w; this.H = sc.h; this.cell = Math.max(CELL, Math.sqrt(sc.w * sc.h / MAX_CELLS) + 0.01);
+    this.gw = Math.ceil(sc.w / this.cell) + 1; this.gh = Math.ceil(sc.h / this.cell) + 1; this.moodNext = this.t;
+    this.lab = null; this.seed = sc.seed | 0; this.flavour = own(CE.FLAVOURS, sc.flavour) ? CE.FLAVOURS[sc.flavour] : CE.FLAVOURS.continental;
     this.mode = sc.mode === 'monologue' ? 1 : 0;
     this.nearVoices = Math.max(1, Math.min(CE.MAX_VOICES, sc.nearVoices || 24));
-    const room = CE.ROOMS[sc.room] || CE.ROOMS.cafe; this.sendGain = 1 / room.rc; this.revR = room.revR || 1e9;
+    const room = own(CE.ROOMS, sc.room) ? CE.ROOMS[sc.room] : CE.ROOMS.cafe; this.sendGain = 1 / room.rc; this.revR = room.revR || 1e9;
     const lod = sc.lod || {}; this.rNear = lod.near || 12; this.rMid = Math.max(this.rNear + 2, lod.mid || 35);
     this.zones = Array.isArray(sc.walkZones) && sc.walkZones.length ? sc.walkZones : [[0.5, 0.5, sc.w - 1, sc.h - 1]];
     // The far beds are not reset: their envelopes slew to the new scene's level (no click).
@@ -931,9 +1057,18 @@ class Engine {
       this.rngs.push(new Rng(hash3(this.seed, CE.STREAM.AGENT, a.id)));
       const mr = new Rng(hash3(this.seed, CE.STREAM.WALK, a.id)); this.mrngs.push(mr);
       this.walk[i] = 0; this.rep[i] = 0; this.scr[i] = 0;
+      const k = keep ? keep.get(a.id) : undefined, ko = k == null ? -1 : k; this.remap[i] = ko;
+      this.me[i] = ko >= 0 ? K.me[ko] : this.E0; this.mf[i] = ko >= 0 ? K.mf[ko] : this.F0; this.ma[i] = ko >= 0 ? K.ma[ko] : 0;
+      this.lomb[i] = 0; this.uttG[i] = 1; this.reactAt[i] = ko >= 0 && K.rA[ko] >= this.t ? K.rA[ko] : -1; this.reactK[i] = ko >= 0 ? K.rK[ko] : 0; this.reactN[i] = ko >= 0 ? K.rN[ko] : 0;
+      this.hx[i] = a.x; this.hy[i] = a.y; this.walk0[i] = 0; this.hushT[i] = 0.08 + 0.37 * u01(this.seed, a.id, 0x4855);
       if (a.script) { // test hook: walk a fixed path, repeating one phrase (M3 level check)
         this.walk[i] = 2; this.tx[i] = a.script.to[0]; this.ty[i] = a.script.to[1]; this.speed[i] = a.script.speed || 1.4; this.rep[i] = a.script.phraseSeed | 0; this.scr[i] = 1;
-      } else if (a.walk) { this.walk[i] = 1; this.speed[i] = mr.range(0.9, 1.6); this.pickTarget(i); }
+      } else if (a.walk) { this.walk[i] = 1; this.walk0[i] = 1; this.speed[i] = this.spd0[i] = mr.range(0.9, 1.6); this.pickTarget(i); }
+      // Not moved by this edit (still at its old home): carry on from where it walked or fled to.
+      if (ko >= 0 && !a.script && K.hx[ko] === a.x && K.hy[ko] === a.y && (K.walk[ko] === 3 || (a.walk && K.walk[ko] === 1) || K.ax[ko] !== a.x || K.ay[ko] !== a.y)) {
+        this.ax[i] = K.ax[ko]; this.ay[i] = K.ay[ko];
+        if (K.walk[ko] === 3 || (a.walk && K.walk[ko] === 1)) { this.walk[i] = K.walk[ko]; this.tx[i] = K.tx[ko]; this.ty[i] = K.ty[ko]; this.speed[i] = K.sp[ko]; }
+      }
     }
     this.ng = 0; this.grngs.length = 0; let m = 0;
     const t = this.t;
@@ -946,8 +1081,128 @@ class Engine {
       this.gNext[gi] = c ? this.pickSpeaker(gi, -1) : -1; this.gNextAt[gi] = t + gr.range(0.05, 1.8) * this.sr;
     }
     for (let i = 0; i < this.n; i++) if (this.mode === 1) this.nextAt[i] = t + this.rngs[i].range(0, 4) * this.sr;
-    this.snap = new Float32Array(SNAP_HEAD + 4 * this.n);
+    this.loadTimeline(sc.timeline, !!keep);
+    this.snap = new Float32Array(SNAP_HEAD + SNAP_STRIDE * this.n);
   }
+  // Timeline events, in seconds of scene time. Events already in the past stay fired.
+  // Rebuilt from the list on every edit. An event already due is re-aimed from its own start,
+  // skipping the hits already delivered, so a wave in flight carries on through an edit.
+  // A wave already travelling (same id and time) keeps its hit table, so nobody is hit twice;
+  // remapped by agent id when the agents changed (remapped = true, from setScene).
+  loadTimeline(list, remapped) {
+    const L = Array.isArray(list) ? list.filter(e => e && own(CE.EVENTS, e.type) && Number.isFinite(+e.t)).sort((p, q) => p.t - q.t || p.id - q.id) : [];
+    const NA = CE.MAX_AGENTS, old = this.evN, n = this.n;
+    for (let k = 0; k < old; k++) { this.stTmp[k] = this.evState[k]; this.tTmp[k] = this.evT[k]; this.idTmp[k] = this.evId[k]; this.lvTmp[k] = 0;
+      if (this.evState[k] === 1) this.hitTmp.set(this.hitAt.subarray(k * NA, (k + 1) * NA), k * NA); }
+    this.evN = 0;
+    for (const e of L) { if (this.evN >= MAX_EV) break;
+      const tS = Math.round(e.t * this.sr), j = this.addEvent(e, tS); let m = -1;
+      for (let k = 0; k < old; k++) if (!this.lvTmp[k] && this.idTmp[k] === (e.id | 0) && this.tTmp[k] === tS) { m = k; break; }
+      if (m >= 0 && this.stTmp[m] > 0) { this.lvTmp[m] = 1;
+        if (this.stTmp[m] === 2) this.evState[j] = 2;
+        else { let left = 0; for (let a = 0; a < n; a++) { const oi = remapped ? this.remap[a] : a, h = oi >= 0 ? this.hitTmp[m * NA + oi] : -1; this.hitAt[j * NA + a] = h; if (h >= 0) left++; }
+          this.evLeft[j] = left; this.evState[j] = left ? 1 : 2; }
+      } else if (this.sceneT0 + tS <= this.t) this.fireEvent(j, this.hitDone); // new or moved into the past
+    }
+    this.sortEvents();
+  }
+  // Hits are applied in event-time order, whatever order the slots were filled in (live or loaded).
+  sortEvents() { const o = this.evOrd; for (let k = 0; k < this.evN; k++) o[k] = k;
+    for (let i = 1; i < this.evN; i++) { const v = o[i]; let j = i - 1;
+      while (j >= 0 && (this.evT[o[j]] > this.evT[v] || (this.evT[o[j]] === this.evT[v] && this.evId[o[j]] > this.evId[v]))) { o[j + 1] = o[j]; j--; } o[j + 1] = v; } }
+  addEvent(e, tS) {
+    const k = this.evN++, D = CE.EVENTS[e.type]; this.evLive[k] = 0;
+    this.evT[k] = tS; this.evType[k] = CE.EVENT_KEYS.indexOf(e.type); this.evX[k] = +e.x; this.evY[k] = +e.y;
+    this.evV[k] = Math.max(1, Math.min(60, +e.v || D.v)); this.evS[k] = Math.max(0.1, Math.min(2, e.s == null ? 1 : +e.s));
+    this.evId[k] = e.id | 0; this.evState[k] = 0; this.evLeft[k] = 0; return k;
+  }
+  // A live event lands on the next 512-sample boundary after it arrives, so a recorded take
+  // re-renders exactly: the stamp goes back to the page for the timeline.
+  liveEvent(e) {
+    if (!e || !own(CE.EVENTS, e.type)) return;
+    if (this.evN >= MAX_EV) { this.outbox = {type: 'evAck', id: e.id | 0, t: -1}; return; } // full: the page says so
+    const now = this.t - this.sceneT0, tS = (Math.floor(now / 512) + 2) * 512;
+    this.addEvent(e, tS); this.sortEvents(); this.outbox = {type: 'evAck', id: e.id | 0, t: tS / this.sr};
+  }
+  // The wavefront: agent at distance d is hit at d/v plus a lognormal reaction delay (median 300 ms).
+  fireEvent(k, skip) {
+    const D = CE.EVENTS[CE.EVENT_KEYS[this.evType[k]]], base = k * CE.MAX_AGENTS, v = this.evV[k], sr = this.sr; let left = 0;
+    for (let a = 0; a < this.n; a++) {
+      const d = Math.hypot(this.ax[a] - this.evX[k], this.ay[a] - this.evY[k]);
+      if (d > D.reach) { this.hitAt[base + a] = -1; continue; }
+      const u1 = 1 - u01(this.seed, this.aid[a], this.evId[k] * 4 + 1), u2 = u01(this.seed, this.aid[a], this.evId[k] * 4 + 2);
+      const delay = 0.3 * Math.exp(0.45 * Math.sqrt(-2 * Math.log(u1)) * Math.cos(TWO_PI * u2));
+      const h = this.sceneT0 + this.evT[k] + (d / v + delay) * sr;
+      if (skip && h < skip) { this.hitAt[base + a] = -1; continue; }
+      this.hitAt[base + a] = h; left++;
+    }
+    this.evLeft[k] = left; this.evState[k] = left ? 1 : 2;
+  }
+  // 20 Hz: wavefront hits, relaxation, contagion (neighbours within 6 m on a grid) and Lombard.
+  moodUpdate() {
+    const dt = MOOD_STEP / this.sr, n = this.n, me = this.me, mf = this.mf, ma = this.ma, t = this.t, horizon = t + MOOD_STEP; this.hitDone = horizon;
+    for (let q = 0; q < this.evN; q++) { const k = this.evOrd[q]; if (this.evState[k] !== 1) continue;
+      const base = k * CE.MAX_AGENTS;
+      for (let a = 0; a < n; a++) { const h = this.hitAt[base + a]; if (h >= 0 && h < horizon) { this.hitAt[base + a] = -1; this.evLeft[k]--; this.impulse(a, k, h); } }
+      if (this.evLeft[k] <= 0) this.evState[k] = 2;
+    }
+    const cs = this.cell, gw = this.gw, gh = this.gh, head = this.cellHead, nxt = this.cellNext;
+    head.fill(-1, 0, gw * gh);
+    for (let a = 0; a < n; a++) {
+      const cx = Math.max(0, Math.min(gw - 1, Math.floor(this.ax[a] / cs))), cy = Math.max(0, Math.min(gh - 1, Math.floor(this.ay[a] / cs))), c = cx + cy * gw;
+      nxt[a] = head[c]; head[c] = a;
+      this.gN[a] = t < this.uttEnd[a] ? this.loud[a] * this.uttG[a] : 0; // what each talker puts into the room
+    }
+    const RC = Math.ceil(6 / cs);
+    for (let a = 0; a < n; a++) {
+      const x = this.ax[a], y = this.ay[a], cx = Math.max(0, Math.min(gw - 1, Math.floor(x / cs))), cy = Math.max(0, Math.min(gh - 1, Math.floor(y / cs)));
+      let se = 0, sf = 0, c = 0, lv = 0;
+      for (let j = Math.max(0, cy - RC); j <= Math.min(gh - 1, cy + RC); j++) for (let i = Math.max(0, cx - RC); i <= Math.min(gw - 1, cx + RC); i++)
+        for (let b = head[i + j * gw]; b >= 0; b = nxt[b]) { if (b === a) continue;
+          const dx = this.ax[b] - x, dy = this.ay[b] - y, d2 = dx * dx + dy * dy; if (d2 > 36) continue;
+          se += me[b]; sf += mf[b]; c++; const g = this.gN[b]; if (g > 0) lv += g * g / Math.max(1, d2); }
+      let e = me[a] + dt * (this.E0 - me[a]) / this.tau, f = mf[a] + dt * (this.F0 - mf[a]) / this.tau;
+      if (c) { e += dt * 0.3 * (se / c - me[a]); f += dt * 0.3 * (sf / c - mf[a]); }
+      this.nE[a] = e; this.nF[a] = f;
+      // Lombard (D12): 0.4 dB per dB of the level other talkers within 6 m make here, over one
+      // talker at 1 m (a table mate), capped at 8 dB: chat at a table does not escalate; a roar does.
+      const L = lv > 0 ? 10 * Math.log10(lv) : -99; this.lomb[a] = Math.max(0, Math.min(8, 0.4 * L));
+    }
+    const ka = Math.exp(-dt / 8);
+    for (let a = 0; a < n; a++) { me[a] = Math.max(0, Math.min(1, this.nE[a])); mf[a] = Math.max(-1, Math.min(1, this.nF[a])); ma[a] *= ka; }
+  }
+  impulse(a, k, h) {
+    const key = CE.EVENT_KEYS[this.evType[k]], D = CE.EVENTS[key], d = Math.hypot(this.ax[a] - this.evX[k], this.ay[a] - this.evY[k]);
+    const w = this.evS[k] / (1 + d / D.d0), u = u01(this.seed, this.aid[a], this.evId[k] * 4 + 3);
+    this.me[a] = Math.max(0, Math.min(1, this.me[a] + D.de * w)); this.mf[a] = Math.max(-1, Math.min(1, this.mf[a] + D.df * w));
+    this.ma[a] = Math.max(0, Math.min(1, this.ma[a] + D.da * w)); this.reactN[a] = 0;
+    let kind = 0;
+    if (key === 'goal') kind = u < Math.min(1, 1.4 * w) ? K_CHEER : 0;
+    else if (key === 'joke') kind = u < Math.min(1, 1.2 * w) ? K_LAUGH : 0;
+    else if (key === 'crash') kind = u < Math.min(1, 1.3 * w) ? K_GASP : 0;
+    else if (key === 'danger') {
+      kind = u < Math.min(1, 1.6 * w) ? (w > 0.45 ? K_SCREAM : K_CALL) : 0;
+      // flee (where the impulse is strong): away from the danger at three times walking pace,
+      // further the closer it was; a walker walks on afterwards
+      if (w > 0.12 && !this.scr[a]) {
+        const dx = (this.ax[a] - this.evX[k]) / Math.max(0.5, d), dy = (this.ay[a] - this.evY[k]) / Math.max(0.5, d), run = (8 + 12 * u) * Math.min(1, 2 * w);
+        this.tx[a] = Math.max(0.5, Math.min(this.W - 0.5, this.ax[a] + dx * run)); this.ty[a] = Math.max(0.5, Math.min(this.H - 0.5, this.ay[a] + dy * run));
+        this.speed[a] = 3 * (this.walk0[a] ? this.spd0[a] : 1.3); this.walk[a] = 3;
+      }
+    } else if (key === 'hush') { if (this.ma[a] > 0.6 && h < this.uttEnd[a] && this.uttKind[a] <= K_BACK) this.cutAt[a] = Math.max(this.t, h); }
+    if (kind) { this.reactAt[a] = Math.max(this.t, h); this.reactK[a] = kind; }
+  }
+  // After a reaction, high energy keeps it going (a cheer builds; danger brings calls).
+  reactAgain(a, kind, end) {
+    const e = this.me[a], u = u01(this.seed, this.aid[a], this.uttN[a] * 5 + 4), sr = this.sr;
+    if (++this.reactN[a] >= 8) return;
+    if (kind === K_CHEER && e > 0.5 && u < (e - 0.35) * 1.6) { this.reactAt[a] = end + (0.15 + 0.7 * u) * sr; this.reactK[a] = u < 0.35 ? K_CALL : K_CHEER; }
+    else if ((kind === K_SCREAM || kind === K_CALL) && this.mf[a] < -0.25 && e > 0.55 && u < e) { this.reactAt[a] = end + (0.5 + 1.8 * u) * sr; this.reactK[a] = K_CALL; }
+  }
+  laughMul(a) { const f = this.mf[a]; return (1 + 1.5 * Math.max(0, f)) * (1 - 0.7 * Math.max(0, -f)); }
+  // Attention (hush) holds talk back. Each agent stays quiet while its attention is above its
+  // own threshold (0.08-0.45, hashed), so talk comes back in stages as attention decays.
+  hushed(a) { return this.ma[a] > this.hushT[a]; }
   // Walkers stay in the zone they are in (a concourse, an aisle), else pick one.
   pickTarget(a) { const r = this.mrngs[a]; let z = null;
     for (const q of this.zones) if (this.ax[a] >= q[0] && this.ax[a] <= q[0] + q[2] && this.ay[a] >= q[1] && this.ay[a] <= q[1] + q[3]) { z = q; break; }
@@ -955,9 +1210,11 @@ class Engine {
     this.tx[a] = z[0] + r.next() * z[2]; this.ty[a] = z[1] + r.next() * z[3]; }
   setLab(o) {
     // One agent in front of the listener, dry. Same code path as the crowd.
-    this.n = 1; this.ng = 0; this.lab = o; this.mode = 2; this.sendGain = 0;
+    this.n = 1; this.ng = 0; this.lab = o; this.mode = 2; this.sendGain = 0; this.trimG = 1; this.hasScene = false; this.hushT[0] = 1; this.walk0[0] = 0;
     this.flavour = CE.FLAVOURS[o.flavour] || CE.FLAVOURS.continental;
-    this.lx = 0; this.ly = 0; this.ax[0] = 0; this.ay[0] = -1; this.aid[0] = 0;
+    // Test hook (M4 reaction clips): o.kind, o.dist (m), o.room (reverb send) and o.energy/o.feeling.
+    if (o.room && CE.ROOMS[o.room]) { const rm = CE.ROOMS[o.room]; this.sendGain = 1 / rm.rc; this.revR = rm.revR || 1e9; }
+    this.lx = 0; this.ly = 0; this.ax[0] = 0; this.ay[0] = -(o.dist || 1); this.aid[0] = 0;
     const tr = o.traits;
     this.f0[0] = tr.f0; this.range[0] = tr.range; this.vtl[0] = tr.vtl; this.breath[0] = tr.breath; this.rough[0] = tr.rough;
     this.jit[0] = tr.jit; this.talk[0] = 1; this.loud[0] = 1; this.solo[0] = 0; this.soloOn = false;
@@ -966,7 +1223,7 @@ class Engine {
     this.uttN[0] = 0;
     this.rngs.length = 0; this.rngs.push(new Rng(hash3(o.seed | 0, CE.STREAM.LAB, 0)));
     this.nextAt[0] = this.t + 0.02 * this.sr; this.labSaid = 0;
-    this.snap = new Float32Array(SNAP_HEAD + 4);
+    this.snap = new Float32Array(SNAP_HEAD + SNAP_STRIDE); this.evN = 0; this.me[0] = o.energy == null ? E_NEUTRAL : o.energy; this.mf[0] = o.feeling || 0; this.ma[0] = 0; this.lomb[0] = 0; this.reactAt[0] = -1;
   }
   // Voices still sounding when the scene changes fade out where they are (no click).
   orphanVoices() {
@@ -975,13 +1232,16 @@ class Engine {
   }
   message(m) {
     switch (m.type) {
-      case 'scene': this.setScene(m.scene); break;
+      case 'scene': this.gen = m.gen | 0; this.setScene(m.scene, !!m.rewind); break;
+      case 'timeline': this.loadTimeline(m.list); break;
+      case 'event': this.liveEvent(m.ev); break;
       case 'lab': this.setLab(m.lab); break;
       case 'pos': for (let k = 0; k < m.list.length; k += 3) { const i = this.indexOf(m.list[k]); if (i >= 0) { this.ax[i] = m.list[k + 1]; this.ay[i] = m.list[k + 2]; } } break;
       case 'listener': if (!this.lab) { this.lx = m.x; this.ly = m.y; } break;
       case 'solo': this.soloOn = !!(m.ids && m.ids.length); this.solo.fill(0);
         if (this.soloOn) for (const id of m.ids) { const i = this.indexOf(id); if (i >= 0) this.solo[i] = 1; } break;
       case 'nearVoices': this.nearVoices = Math.max(1, Math.min(CE.MAX_VOICES, m.n)); break;
+      case 'mood': this.E0 = +m.energy; this.F0 = +m.feeling; this.tau = Math.max(1, +m.tau); break;
       case 'lod': this.rNear = m.near; this.rMid = Math.max(m.near + 2, m.mid); break;
     }
   }
@@ -1020,21 +1280,34 @@ class Engine {
     const tier = vi >= 0 ? 0 : li >= 0 ? 1 : 2;
     const seg = vi >= 0 ? this.voices[vi].seg : li >= 0 ? cl.lanes[li].seg : this.scratch;
     if (this.rep[a]) rng.seed(this.rep[a]); // scripted talker: the same phrase every time
-    let ns;
-    if (kind === 1) {
+    // Mood drives the voice (D12), relative to neutral energy: pitch +6 st, range x0.7-1.8,
+    // level -6..+12 dB and rate x0.85-1.35 across energy 0-1; a shout above 0.75.
+    const e = this.me[a], ed = e - E_NEUTRAL, fneg = Math.max(0, -this.mf[a]);
+    const f0m = Math.pow(2, 0.5 * ed), rngM = (0.7 + 1.1 * e) / 0.975, rateM = (0.85 + 0.5 * e) / 0.975;
+    const shout = e > 0.75 || kind === K_CALL;
+    let dB = 18 * ed + this.lomb[a] // capped below at +20 dB, the most D12 allows (+12, Lombard +8)
+       + (kind === K_CALL ? 6 : kind === K_CHEER ? 4 : kind === K_SCREAM ? 8 : 0);
+    const f0 = this.f0[a] * f0m; let ns;
+    if (kind === K_PHRASE) {
       const nSyl = this.lab && !this.lab.continuous ? this.lab.nSyl : Math.max(3, Math.min(12, Math.round(rng.lognormal(6.5, 0.38))));
       const q = question != null ? question : rng.next() < 0.2;
-      ns = planPhrase(seg, rng, this.flavour, this.f0[a], this.range[a], 1, q, nSyl, sr);
-    } else if (kind === 2) ns = planBackchannel(seg, rng, this.f0[a], sr);
-    else ns = planLaugh(seg, rng, this.f0[a], sr);
+      ns = planPhrase(seg, rng, this.flavour, f0, this.range[a] * rngM, rateM, q, nSyl, sr);
+    } else if (kind === K_BACK) ns = planBackchannel(seg, rng, f0, sr);
+    else if (kind === K_LAUGH) ns = planLaugh(seg, rng, f0, sr);
+    else if (kind === K_CHEER) ns = planCheer(seg, rng, f0, sr);
+    else if (kind === K_GASP) { ns = planGasp(seg, rng, this.f0[a], sr); dB = 0; }
+    else if (kind === K_SCREAM) ns = planScream(seg, rng, this.f0[a], sr);
+    else ns = planPhrase(seg, rng, this.flavour, f0 * 1.15, this.range[a] * rngM, rateM * 1.1, false, 2 + rng.int(3), sr); // a call
+    const g = Math.pow(10, Math.min(20, dB) / 20), rough = kind === K_SCREAM ? 0.8 : this.rough[a] + 0.35 * fneg;
+    this.uttG[a] = g;
     const dur = CE.plan.dur, seed = hash3(this.seed, this.aid[a], ++this.uttN[a]);
     if (vi >= 0) {
       const v = this.voices[vi];
-      v.begin(a, this.vtl[a], this.breath[a], this.rough[a], this.jit[a], this.loud[a], ns, seed);
+      v.begin(a, this.vtl[a], this.breath[a], this.rough[a], this.jit[a], this.loud[a] * g, ns, seed); v.style(shout ? 1.15 : 1, shout, rough);
       this.spatial(v); v.gL = v.gLt; v.gR = v.gRt;
     } else if (li >= 0) {
       const v = cl.lanes[li];
-      v.begin(a, this.vtl[a], this.breath[a], this.rough[a], this.jit[a], this.loud[a], ns, seed);
+      v.begin(a, this.vtl[a], this.breath[a], this.rough[a], this.jit[a], this.loud[a] * g, ns, seed); v.style(shout ? 1.15 : 1, shout, rough);
       this.laneSpatial(v); v.gL = v.gLt; v.gR = v.gRt;
     } else { // far bed: the talker becomes energy at its own syllable rate
       this.toFar(a, seg, ns, kind);
@@ -1049,7 +1322,7 @@ class Engine {
   // hash, not the agent's stream, so the tier never changes what the agent says next (D18).
   toFar(a, seg, ns, kind) {
     this.farRate[a] = this.flavour.rate * (0.85 + 0.3 * hash3(this.seed, this.aid[a], 2 * this.uttN[a] + 1) / 4294967296);
-    this.farT0[a] = this.t; this.farU[a] = planEnergy(seg, ns) * FAR_KIND[kind]; this.tier[a] = 2; this.lane[a] = -1;
+    this.farT0[a] = this.t; this.farU[a] = planEnergy(seg, ns) * FAR_KIND[kind] * this.uttG[a] * this.uttG[a]; this.tier[a] = 2; this.lane[a] = -1;
   }
   // A lane for agent a in cluster c: a free one while fewer than 4 are sounding; otherwise the
   // farthest lane (if 2 m farther than a) fades out over 30 ms into the spare voice's slot and
@@ -1093,11 +1366,13 @@ class Engine {
     if (this.mode === 2) { // Voice Lab
       const L = this.lab;
       if (t >= this.uttEnd[0] && t >= this.nextAt[0] && (L.continuous || this.labSaid === 0)) {
-        const d = this.speak(0, 1, L.continuous ? null : !!L.question); this.labSaid++;
+        const d = this.speak(0, L.kind || K_PHRASE, L.continuous ? null : !!L.question); this.labSaid++;
         this.nextAt[0] = t + d + this.rngs[0].range(0.3, 0.7) * sr;
       }
       return;
     }
+    for (let k = 0; k < this.evN; k++) if (this.evState[k] === 0 && t - this.sceneT0 >= this.evT[k]) this.fireEvent(k, 0);
+    if (t >= this.moodNext) { this.moodNext += MOOD_STEP; this.moodUpdate(); }
     if (this.mode === 0) for (let g = 0; g < this.ng; g++) {
       if (this.gNext[g] >= 0 && t >= this.gNextAt[g]) { const a = this.gNext[g]; this.gNext[g] = -1; this.beginTurn(a, g); }
       if (this.gIntAt[g] >= 0 && t >= this.gIntAt[g]) {
@@ -1115,6 +1390,12 @@ class Engine {
       if (this.walk[a]) this.move(a, dt);
       if (this.tier[a] === 2 && t < this.uttEnd[a]) this.farAdd(a, t);
       if (this.cutAt[a] >= 0 && t >= this.cutAt[a]) { this.cutAt[a] = -1; this.stopUtt(a); }
+      if (this.reactAt[a] >= 0 && t >= this.reactAt[a]) { // a reaction cuts in over talk (D16)
+        if (t < this.uttEnd[a] && this.uttKind[a] <= K_BACK) this.stopUtt(a);
+        if (t >= this.uttEnd[a]) { const k = this.reactK[a]; this.reactAt[a] = -1; const d = this.speak(a, k); this.reactAgain(a, k, t + d); }
+        continue;
+      }
+      if (t < this.uttEnd[a] && this.uttKind[a] >= K_CHEER) continue; // reacting: the conversation waits
       if (this.scr[a]) { // scripted talker (test hook): phrase after phrase, 0.3 s apart
         if (t >= this.uttEnd[a] && t >= this.nextAt[a]) { const d = this.speak(a, 1, false); this.nextAt[a] = t + d + 0.3 * sr; }
         continue;
@@ -1123,6 +1404,7 @@ class Engine {
         // Each talker speaks runs of phrases like turns, at about a quarter of the time, but
         // ignoring everyone else: the control clip for the M2 conversation test.
         if (t >= this.uttEnd[a] && t >= this.nextAt[a]) {
+          if (this.hushed(a)) { this.nextAt[a] = t + 0.3 * sr; continue; }
           if (!this.inTurn[a]) { this.inTurn[a] = 1; this.turnEnd[a] = t + r.lognormal(2.5, 0.55) * sr; }
           const end = t + this.speak(a, 1);
           if (end >= this.turnEnd[a]) { this.inTurn[a] = 0; this.nextAt[a] = end + r.lognormal(6.5, 0.6) * sr; }
@@ -1133,6 +1415,7 @@ class Engine {
       const g = this.ag[a];
       if (this.inTurn[a]) {
         if (t >= this.uttEnd[a] && t >= this.nextAt[a]) {
+          if (this.hushed(a)) { this.nextAt[a] = t + 0.3 * sr; continue; } // holds the floor, silent
           const d = this.speak(a, 1), end = t + d;
           if (end >= this.turnEnd[a]) { // final phrase of the turn: hand the floor over
             this.inTurn[a] = 0;
@@ -1140,7 +1423,7 @@ class Engine {
               const gr = this.grngs[g], nx = this.pickSpeaker(g, a);
               const gap = gr.next() < 0.25 ? -gr.range(0.05, Math.min(0.5, 0.45 * d / sr)) : gr.lognormal(0.2, 0.5);
               this.gNext[g] = nx; this.gNextAt[g] = end + gap * sr;
-              if (gr.next() < 0.12) { // a listener laughs as the turn ends; in a pair, the speaker does
+              if (gr.next() < 0.12 * this.laughMul(a)) { // a listener laughs as the turn ends; in a pair, the speaker does
                 let l = a; const s0 = this.gStart[g], off = gr.int(this.gCount[g]);
                 for (let k = 0; k < this.gCount[g]; k++) { const m = this.gMem[s0 + (k + off) % this.gCount[g]]; if (m !== a && m !== nx) { l = m; break; } }
                 this.laughAt[l] = end + (l === a ? gr.range(0.05, 0.3) : gr.range(-0.2, 0.4)) * sr; }
@@ -1149,14 +1432,15 @@ class Engine {
           } else this.nextAt[a] = end + r.range(0.15, 0.4) * sr;
         }
       } else if (t >= this.uttEnd[a]) {
-        if (this.laughAt[a] >= 0 && t >= this.laughAt[a]) { this.laughAt[a] = -1; this.speak(a, 3); }
-        else if (this.gHolder[g] >= 0 && this.gHolder[g] !== a && t < this.uttEnd[this.gHolder[g]] && r.next() < 0.1 * dt) this.speak(a, 2);
+        if (this.laughAt[a] >= 0 && t >= this.laughAt[a]) { this.laughAt[a] = -1; if (this.ma[a] < 0.5) this.speak(a, K_LAUGH); }
+        else if (this.gHolder[g] >= 0 && this.gHolder[g] !== a && t < this.uttEnd[this.gHolder[g]] && r.next() < 0.1 * dt && this.ma[a] < 0.3)
+          this.speak(a, this.mf[a] > 0.4 && u01(this.seed, this.aid[a], this.uttN[a] * 3 + 1) < 0.3 * this.mf[a] ? K_LAUGH : K_BACK); // happy listeners laugh along
       }
     }
   }
   move(a, dt) {
     const dx = this.tx[a] - this.ax[a], dy = this.ty[a] - this.ay[a], d = Math.sqrt(dx * dx + dy * dy), step = this.speed[a] * dt;
-    if (d <= step) { this.ax[a] = this.tx[a]; this.ay[a] = this.ty[a]; if (this.walk[a] === 1) this.pickTarget(a); else this.walk[a] = 0; return; }
+    if (d <= step) { this.ax[a] = this.tx[a]; this.ay[a] = this.ty[a]; if (this.walk[a] === 1) this.pickTarget(a); else if (this.walk[a] === 3 && this.walk0[a]) { this.walk[a] = 1; this.speed[a] = this.spd0[a]; this.pickTarget(a); } else this.walk[a] = 0; return; } // 2 scripted: stop; 3 fled: walk on or stay
     this.ax[a] += dx / d * step; this.ay[a] += dy / d * step;
   }
   // A far talker's contribution to its sector, this tick: energy at its syllable rate (mean 1).
@@ -1226,20 +1510,20 @@ class Engine {
         }
         f.render(outL, outR, send, n, 1);
       }
+      if (this.trimG !== 1) { const g = this.trimG; for (let i = 0; i < n; i++) { outL[i] *= g; outR[i] *= g; send[i] *= g; } }
     }
     this.t += n;
   }
-  // [time, speaking, near, mid, far] then per agent [level, x, y, tier]
   snapshot() {
-    const s = this.snap; s[0] = this.t / this.sr; let c = 0; const nt = this.nTier; nt.fill(0);
+    const s = this.snap; s[0] = (this.t - this.sceneT0) / this.sr; s[5] = this.gen; let c = 0; const nt = this.nTier; nt.fill(0);
     for (let a = 0; a < this.n; a++) {
-      let lv = 0; const o = SNAP_HEAD + 4 * a;
+      let lv = 0; const o = SNAP_HEAD + SNAP_STRIDE * a;
       if (this.t < this.uttEnd[a]) {
         c++; nt[this.tier[a]]++;
         const v = this.voiceObj(a);
         lv = v ? Math.min(1, 0.2 + v.env * (this.tier[a] === 0 ? 6 : 12)) : 0.12;
       }
-      s[o] = lv; s[o + 1] = this.ax[a]; s[o + 2] = this.ay[a]; s[o + 3] = this.tier[a];
+      s[o] = lv; s[o + 1] = this.ax[a]; s[o + 2] = this.ay[a]; s[o + 3] = this.tier[a]; s[o + 4] = this.me[a]; s[o + 5] = this.mf[a]; s[o + 6] = this.ma[a];
     }
     s[1] = c; s[2] = nt[0]; s[3] = nt[1]; s[4] = nt[2]; return s;
   }
@@ -1292,12 +1576,15 @@ CE.NSECT = NSECT;
 //   walking through the tiers keeps the 1/r level (M3 criterion).
 CE.LITE_GAIN = 1.053;
 CE.farLevel = (f0, breath, vtl, rough, range) => Math.pow(10, (-67.61 + 0.0293 * f0 - 3.572 * breath - 2.673 * vtl - 1.296 * rough + 0.0074 * range) / 20);
-// Per utterance kind (phrase, backchannel, laugh), measured: the plan proxy misses a laugh's
-// breathy aspiration and overrates a backchannel's short nasal hum.
-const FAR_KIND = [1, 1, 0.59, 1.46];
+// Per utterance kind (see K_*), measured: the plan proxy misses some of a laugh's breathy
+// aspiration and overrates a backchannel's short nasal hum.
+const FAR_ASP = 0.3;
+// Values are measured (dev harness calk.js); the aspiration term lets a gasp (unvoiced) count.
+const FAR_KIND = [1, 1, 0.63, 1.46, 2.64, 0.78, 3.78, 1.57];
 function planEnergy(seg, nSeg) {
   let q = 0, d = 0;
-  for (let k = 0; k < nSeg; k++) { const o = k * SF, l = seg[o + S_LEV] * seg[o + S_VA]; d += seg[o + S_DUR]; q += seg[o + S_DUR] * l * l * Math.pow(seg[o + S_F1], 1.5); }
+  for (let k = 0; k < nSeg; k++) { const o = k * SF, lv = seg[o + S_LEV], va = seg[o + S_VA], as = seg[o + S_ASP];
+    d += seg[o + S_DUR]; q += seg[o + S_DUR] * lv * lv * (va * va + FAR_ASP * as * as) * Math.pow(seg[o + S_F1], 1.5); }
   return d > 0 ? q / d : 0;
 }
 // Sectors are centred on 0, 45, 90... degrees, so a talker straight ahead is not on a boundary.
@@ -1470,7 +1757,7 @@ if (typeof registerProcessor === 'function') {
       if (o.scene) this.eng.setScene(o.scene);
       if (o.lab) this.eng.setLab(o.lab);
       this.live = !!o.live; this.q = 0;
-      this.port.onmessage = (e) => this.eng.message(e.data);
+      this.port.onmessage = (e) => { this.eng.message(e.data); if (this.eng.outbox) { this.port.postMessage(this.eng.outbox); this.eng.outbox = null; } };
     }
     process(inputs, outputs) {
       const o0 = outputs[0], o1 = outputs[1];
@@ -1491,6 +1778,14 @@ const $ = (id) => document.getElementById(id);
 const SR = CE.SR;
 
 /* ===================== 8. RENDERER (MAP) ===================== */
+// Mood colour bins: feeling from red-orange through neutral to green, energy as brightness.
+const MOOD_FB = 7, MOOD_EB = 4, MOOD_COL = [], MOOD_RGB = [], MOOD_HI = [];
+(() => { const neg = [224, 96, 60], neu = [200, 200, 180], pos = [92, 192, 122];
+  for (let f = 0; f < MOOD_FB; f++) for (let e = 0; e < MOOD_EB; e++) {
+    const u = f / (MOOD_FB - 1) * 2 - 1, a = u < 0 ? neg : pos, w = Math.abs(u), k = 0.62 + 0.38 * e / (MOOD_EB - 1);
+    const c = neu.map((v, j) => Math.round((v + (a[j] - v) * w) * k));
+    MOOD_COL.push(`rgb(${c})`); MOOD_RGB.push(c.join(',')); MOOD_HI.push(`rgb(${c.map(v => Math.min(255, Math.round(v * 1.18 + 14)))})`);
+  } })();
 const Map2D = {
   cv: null, ctx: null, scale: 30, ox: 0, oy: 0, dpr: 1, snap: null,
   init() { this.cv = $('map'); this.ctx = this.cv.getContext('2d'); this.resize(); window.addEventListener('resize', () => this.resize()); },
@@ -1541,24 +1836,38 @@ const Map2D = {
       c.fillStyle = '#22302a'; c.strokeStyle = on ? '#4fa36b' : '#33453b';
       c.lineWidth = 1.5; c.beginPath(); c.arc(gx, gy, Math.max(0.42 * s, 4), 0, 2 * Math.PI); c.fill(); c.stroke();
     }
-    // agents: quiet ones in one batched path (fast with 1,000), then speakers with a glow
-    const sn = this.snap, H0 = CE.SNAP_HEAD, rr = Math.max(1.8, 0.17 * s), n = sc.agents.length;
-    const ax = (i) => sn ? sn[H0 + 4 * i + 1] : sc.agents[i].x, ay = (i) => sn ? sn[H0 + 4 * i + 2] : sc.agents[i].y;
-    c.fillStyle = '#c8c8b4'; c.globalAlpha = 0.72; c.beginPath();
-    for (let i = 0; i < n; i++) { if (sn && sn[H0 + 4 * i] > 0) continue; const [px, py] = this.toPx(ax(i), ay(i)); c.moveTo(px + rr, py); c.arc(px, py, rr, 0, 2 * Math.PI); }
-    c.fill(); c.globalAlpha = 1;
+    this.drawWaves(c, s);
+    // agents in mood colour (feeling: red-orange, neutral, green; energy: brightness and size),
+    // quiet ones batched into one path per colour bin (fast with 1,000), then speakers with a glow
+    const sn = this.snap, H0 = CE.SNAP_HEAD, ST = CE.SNAP_STRIDE, rr0 = Math.max(1.8, 0.17 * s), n = sc.agents.length;
+    const ax = (i) => sn ? sn[H0 + ST * i + 1] : sc.agents[i].x, ay = (i) => sn ? sn[H0 + ST * i + 2] : sc.agents[i].y;
+    const bins = this.bins || (this.bins = new Uint8Array(1024)), cnt = this.binN || (this.binN = new Int32Array(MOOD_FB * MOOD_EB));
+    cnt.fill(0);
+    for (let i = 0; i < n; i++) { let b = (MOOD_FB >> 1) * MOOD_EB + 1; // neutral when stopped
+      if (sn) { const f = sn[H0 + ST * i + 5], e = sn[H0 + ST * i + 4];
+        b = Math.max(0, Math.min(MOOD_FB - 1, Math.round((f + 1) / 2 * (MOOD_FB - 1)))) * MOOD_EB + Math.max(0, Math.min(MOOD_EB - 1, Math.floor(e * MOOD_EB))); }
+      bins[i] = b; if (!(sn && sn[H0 + ST * i] > 0)) cnt[b]++; }
+    const rOf = (b) => rr0 * (0.85 + 0.25 * (b % MOOD_EB));
+    for (let b = 0; b < MOOD_FB * MOOD_EB; b++) { if (!cnt[b]) continue;
+      c.fillStyle = MOOD_COL[b]; c.globalAlpha = 0.6 + 0.13 * (b % MOOD_EB); c.beginPath(); let any = false; const rr = rOf(b);
+      for (let i = 0; i < n; i++) { if ((sn && sn[H0 + ST * i] > 0) || bins[i] !== b) continue; any = true;
+        const [px, py] = this.toPx(ax(i), ay(i)); c.moveTo(px + rr, py); c.arc(px, py, rr, 0, 2 * Math.PI); }
+      if (any) c.fill();
+    }
+    c.globalAlpha = 1;
     if (sn) {
       const grad = s >= 8; // per-agent gradients only on small maps (few agents)
       for (let i = 0; i < n; i++) {
-        const l = sn[H0 + 4 * i]; if (!(l > 0)) continue;
-        const [px, py] = this.toPx(ax(i), ay(i)), R = rr * (2.2 + 2.5 * l);
+        const l = sn[H0 + ST * i]; if (!(l > 0)) continue;
+        const b = bins[i], rr = rOf(b), rgb = MOOD_RGB[b], [px, py] = this.toPx(ax(i), ay(i)), R = rr * (2.2 + 2.5 * l);
         if (grad) { const gr = c.createRadialGradient(px, py, rr * 0.5, px, py, R);
-          gr.addColorStop(0, `rgba(200,200,180,${0.35 + 0.4 * l})`); gr.addColorStop(1, 'rgba(200,200,180,0)'); c.fillStyle = gr; }
-        else c.fillStyle = `rgba(200,200,180,${0.12 + 0.25 * l})`;
+          gr.addColorStop(0, `rgba(${rgb},${0.35 + 0.4 * l})`); gr.addColorStop(1, `rgba(${rgb},0)`); c.fillStyle = gr; }
+        else c.fillStyle = `rgba(${rgb},${0.14 + 0.28 * l})`;
         c.beginPath(); c.arc(px, py, R, 0, 2 * Math.PI); c.fill();
-        c.fillStyle = '#e9e9d6'; c.beginPath(); c.arc(px, py, rr, 0, 2 * Math.PI); c.fill();
+        c.fillStyle = MOOD_HI[b]; c.beginPath(); c.arc(px, py, rr, 0, 2 * Math.PI); c.fill();
       }
     }
+    const rr = rr0;
     for (let i = 0; i < n; i++) {
       const a = sc.agents[i], muted = App.soloIds.length && !App.soloIds.includes(a.id), sel = App.sel && App.sel.agent === a.id;
       if (!muted && !sel) continue;
@@ -1576,6 +1885,22 @@ const Map2D = {
     c.fillText(`${P ? P.name : 'Scene'} · ${sc.w}×${sc.h} m · ${n} agents · ${(CE.ROOMS[sc.room] || CE.ROOMS.cafe).name}`, x0, y0 - 10);
     const bar = s < 8 ? 20 : 2, bx = x0 + sc.w * s - bar * s; c.fillRect(bx, y0 + sc.h * s + 10, bar * s, 2); c.fillText(bar + ' m', bx + bar * s + 5, y0 + sc.h * s + 15);
   },
+  // Each event's wavefront as a ring at v·age, fading with its falloff; markers where they happen.
+  drawWaves(c, s) {
+    const sc = App.scene, now = App.sceneTime(), maxR = Math.hypot(sc.w, sc.h);
+    c.save(); const [x0, y0] = this.toPx(0, 0); c.beginPath(); c.rect(x0, y0, sc.w * s, sc.h * s); c.clip();
+    for (const e of App.allEvents()) {
+      const D = CE.EVENTS[e.type]; if (!D) continue; const [px, py] = this.toPx(e.x, e.y), sel = App.selEv === e.id;
+      c.strokeStyle = D.col; c.fillStyle = D.col; c.globalAlpha = sel ? 1 : 0.55; c.lineWidth = sel ? 2 : 1.25;
+      c.beginPath(); c.moveTo(px, py - 6); c.lineTo(px + 6, py); c.lineTo(px, py + 6); c.lineTo(px - 6, py); c.closePath(); c.stroke();
+      if (sel) { c.font = '11px system-ui,sans-serif'; c.fillText(`${D.name} ${e.t == null ? '' : e.t.toFixed(1) + ' s'}`, px + 9, py - 7); }
+      if (e.t == null || !App.playing) continue;
+      const age = now - e.t, r = (e.v || D.v) * age; if (age < 0 || r > Math.min(maxR, D.reach)) continue;
+      c.globalAlpha = Math.max(0.15, 0.75 / (1 + r / D.d0) * (D.reach < 1e9 ? 1 - 0.7 * r / D.reach : 1));
+      c.lineWidth = 2.5; c.beginPath(); c.arc(px, py, Math.max(1, r * s), 0, 2 * Math.PI); c.stroke();
+    }
+    c.globalAlpha = 1; c.lineWidth = 1; c.restore();
+  },
   drawBowl(c, s) { // pitch and the inner and outer edges of the stands
     const B = CE.BOWL, [cx, cy] = this.toPx(B.cx, B.cy);
     c.fillStyle = '#18251e'; c.fillRect(cx - 52.5 * s, cy - 34 * s, 105 * s, 68 * s);
@@ -1585,12 +1910,13 @@ const Map2D = {
     c.beginPath(); c.ellipse(cx, cy, B.a1 * s, B.b1 * s, 0, 0, 2 * Math.PI); c.stroke();
     c.beginPath(); c.ellipse(cx, cy, B.a2 * s, B.b2 * s, 0, 0, 2 * Math.PI); c.stroke();
   },
+  posOf(a) { const sn = this.snap, i = App.scene.agents.indexOf(a), o = CE.SNAP_HEAD + CE.SNAP_STRIDE * i; return sn && i >= 0 ? [sn[o + 1], sn[o + 2]] : [a.x, a.y]; },
   hit(mx, my) {
     const sc = App.scene, rA = Math.max(0.35, 9 / this.scale);
     if (Math.hypot(mx - sc.listener.x, my - sc.listener.y) < Math.max(0.5, 14 / this.scale)) return {kind: 'listener'};
     let best = null, bd = 1e9;
-    const sn = this.snap, H0 = CE.SNAP_HEAD; // walkers: hit them where they are now
-    sc.agents.forEach((a, i) => { const x = sn ? sn[H0 + 4 * i + 1] : a.x, y = sn ? sn[H0 + 4 * i + 2] : a.y, d = Math.hypot(mx - x, my - y); if (d < rA && d < bd) { bd = d; best = a; } });
+    const sn = this.snap, H0 = CE.SNAP_HEAD, ST = CE.SNAP_STRIDE; // walkers: hit them where they are now
+    sc.agents.forEach((a, i) => { const x = sn ? sn[H0 + ST * i + 1] : a.x, y = sn ? sn[H0 + ST * i + 2] : a.y, d = Math.hypot(mx - x, my - y); if (d < rA && d < bd) { bd = d; best = a; } });
     if (best) return {kind: 'agent', agent: best};
     for (const g of sc.groups) if (Math.hypot(mx - g.x, my - g.y) < 0.6) return {kind: 'group', group: g};
     return null;
@@ -1605,8 +1931,8 @@ function validScene(j) {
   if (!j || j.version !== 1 || !Array.isArray(j.agents) || !Array.isArray(j.groups)) throw new Error('not a Crowd Engine scene');
   const num = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
   const w = num(j.w, 4, 300, 16), h = num(j.h, 4, 300, 10);
-  const sc = {version: 1, preset: CE.PRESETS[j.preset] ? j.preset : 'cafe', seed: Math.round(num(j.seed, 1, 999999, 1)),
-    room: CE.ROOMS[j.room] ? j.room : 'cafe', flavour: CE.FLAVOURS[j.flavour] ? j.flavour : 'continental',
+  const sc = {version: 1, preset: CE.own(CE.PRESETS, j.preset) ? j.preset : 'cafe', seed: Math.round(num(j.seed, 1, 999999, 1)),
+    room: CE.own(CE.ROOMS, j.room) ? j.room : 'cafe', flavour: CE.own(CE.FLAVOURS, j.flavour) ? j.flavour : 'continental',
     mode: j.mode === 'monologue' ? 'monologue' : 'conversation', nearVoices: Math.round(num(j.nearVoices, 8, 32, 24)),
     femaleShare: num(j.femaleShare, 0, 1, 0.5), w, h,
     listener: {x: num(j.listener && j.listener.x, 0, w, w / 2), y: num(j.listener && j.listener.y, 0, h, h / 2)}, groups: [], agents: [], nextId: 1};
@@ -1628,11 +1954,20 @@ function validScene(j) {
   if (Array.isArray(j.walkZones)) sc.walkZones = j.walkZones.slice(0, 32).filter(Array.isArray).map(z => [num(z[0], 0, w, 0), num(z[1], 0, h, 0), num(z[2], 0.5, w, 1), num(z[3], 0.5, h, 1)]);
   sc.agents = sc.agents.filter(a => sc.groups.some(g => g.id === a.group));
   sc.nextId = Math.max(0, ...ids) + 1;
+  const md = j.mood || {}; sc.mood = {energy: num(md.energy, 0, 1, 0.25), feeling: num(md.feeling, -1, 1, 0), tau: num(md.tau, 5, 120, 20)};
+  sc.trim = num(j.trim, -24, 0, CE.PRESETS[sc.preset].trim || 0); // scenes saved before M4 take their preset's trim
+  sc.timeline = []; let evMax = 0;
+  for (const e of (Array.isArray(j.timeline) ? j.timeline : []).slice(0, CE.MAX_EVENTS)) {
+    if (!e || !CE.own(CE.EVENTS, e.type)) continue; const id = Math.round(num(e.id, 1, 1e9, 0)); if (!id || sc.timeline.some(q => q.id === id)) continue;
+    sc.timeline.push({id, type: e.type, t: num(e.t, 0, 3600, 0), x: num(e.x, 0, w, w / 2), y: num(e.y, 0, h, h / 2), v: num(e.v, 1, 60, CE.EVENTS[e.type].v), s: num(e.s, 0.1, 2, 1)});
+    evMax = Math.max(evMax, id); }
+  sc.nextEv = Math.max(evMax + 1, Math.round(num(j.nextEv, 1, 1e9, 1)));
   return sc;
 }
 const App = {
   scene: null, tool: 'select', sel: null, soloIds: [], ctx: null, node: null, conv: null, master: null, analyser: null,
   playing: false, labActive: false, tab: 'crowd', drag: null, workletURL: null,
+  evType: 'goal', selEv: null, live: [], recording: false, tlDrag: null, gen: 0,
   init() {
     this.workletURL = workletURL();
     let sc = null; try { sc = JSON.parse(localStorage.getItem(STORE_KEY)); } catch (e) { sc = null; }
@@ -1662,6 +1997,17 @@ const App = {
     slider('lodnear', v => v + ' m', lodSet); slider('lodmid', v => v + ' m', lodSet);
     slider('female', v => v + '%', v => { this.scene.femaleShare = v / 100; this.save(); });
     slider('master', v => (v > 0 ? '+' : '') + v + ' dB', v => this.setMaster(v));
+    const moodSet = () => { this.scene.mood = {energy: +$('moode').value, feeling: +$('moodf').value, tau: +$('moodtau').value}; this.save(); this.post({type: 'mood', ...this.scene.mood}); };
+    slider('moode', v => v.toFixed(2), moodSet); slider('moodf', v => (v > 0 ? '+' : '') + v.toFixed(2), moodSet); slider('moodtau', v => v + ' s', moodSet);
+    for (const k of CE.EVENT_KEYS) { const D = CE.EVENTS[k], b = document.createElement('button'); b.textContent = D.name; b.dataset.ev = k; b.style.setProperty('--c', D.col);
+      b.title = `${D.name}: click the map to place it (live while playing, else on the timeline at the playhead). Front ${D.v} m/s, falloff ${D.d0} m.`;
+      b.onclick = () => this.setEvType(k); $('evtypes').appendChild(b); }
+    slider('evspeed', v => v + ' m/s'); slider('evstr', v => v.toFixed(1) + '×');
+    $('rewind').onclick = () => this.rewind();
+    $('record').onclick = () => { this.recording = !this.recording; $('record').classList.toggle('on', this.recording); $('record').setAttribute('aria-pressed', this.recording); this.setTool(this.tool); };
+    $('evdel').onclick = () => this.deleteEvent(this.selEv);
+    $('evclear').onclick = () => { if (!this.scene.timeline.length) return; this.scene.timeline = []; this.selEv = null; this.timelineChanged(); this.toast('Timeline cleared.'); };
+    this.bindTimeline();
     slider('lab-f0', v => v + ' Hz'); slider('lab-vtl', v => v.toFixed(2)); slider('lab-range', v => v.toFixed(2));
     slider('lab-breath', v => v.toFixed(2)); slider('lab-rough', v => v.toFixed(2)); slider('lab-jit', v => v.toFixed(1) + '%');
     slider('lab-nsyl', v => v);
@@ -1675,7 +2021,7 @@ const App = {
     $('loadscene').onclick = () => $('scenefile').click();
     $('scenefile').onchange = async (e) => { const f = e.target.files[0]; if (!f) return;
       try { const sc = JSON.parse(await f.text()); if (sc.version !== 1 || !Array.isArray(sc.agents)) throw new Error('not a Crowd Engine scene');
-        this.scene = validScene(sc); this.sel = null; this.soloIds = []; Map2D.fit(); this.syncControls(); this.changed(true); this.toast('Scene loaded.'); }
+        this.scene = validScene(sc); this.sel = null; this.soloIds = []; Map2D.fit(); this.syncControls(); this.newScene(); this.toast('Scene loaded.'); }
       catch (err) { this.toast('Could not load scene: ' + err.message); } e.target.value = ''; };
     $('playbtn').onclick = () => this.togglePlay();
     $('export').onclick = () => this.exportTake();
@@ -1687,6 +2033,7 @@ const App = {
     $('lab-clip').onclick = () => this.labClip();
     $('testpack').onclick = () => this.testPack();
     window.addEventListener('keydown', (e) => {
+      if ((e.code === 'Delete' || e.code === 'Backspace') && this.selEv != null && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); this.deleteEvent(this.selEv); return; }
       if (e.code !== 'Space') return;
       const el = document.activeElement, tag = el.tagName, type = el.type;
       if (tag === 'BUTTON' || tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && type !== 'range')) return;
@@ -1700,28 +2047,102 @@ const App = {
     const lod = sc.lod || {near: 12, mid: 35};
     $('lodnear').value = lod.near; $('lodnearv').textContent = lod.near + ' m'; $('lodmid').value = lod.mid; $('lodmidv').textContent = lod.mid + ' m';
     $('female').value = Math.round((sc.femaleShare ?? 0.5) * 100); $('femalev').textContent = $('female').value + '%';
+    const md = sc.mood || {energy: 0.25, feeling: 0, tau: 20};
+    $('moode').value = md.energy; $('moodev').textContent = (+md.energy).toFixed(2); $('moodf').value = md.feeling; $('moodfv').textContent = (md.feeling > 0 ? '+' : '') + (+md.feeling).toFixed(2);
+    $('moodtau').value = md.tau; $('moodtauv').textContent = md.tau + ' s';
     $('lab-flavour').value = sc.flavour;
     this.inspector();
   },
   setTool(t) { this.tool = t; document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+    document.querySelectorAll('#evtypes button').forEach(b => b.classList.toggle('on', t === 'event' && b.dataset.ev === this.evType));
     $('maphint').textContent = {select: 'Click an agent to inspect it. Drag agents, tables or the listener.', table: 'Click to add a table.',
-      delete: 'Click a table or agent to delete its table.', listener: 'Click to place the listener.'}[t]; },
+      delete: 'Click a table or agent to delete its table.', listener: 'Click to place the listener.',
+      event: `Click to place a ${CE.EVENTS[this.evType].name}: live while playing${this.recording ? ' (recorded)' : ''}, else on the timeline at the playhead.`}[t]; },
+  setEvType(k) { this.evType = k; $('evspeed').value = CE.EVENTS[k].v; $('evspeedv').textContent = CE.EVENTS[k].v + ' m/s'; this.setTool('event'); },
+  // --- events and timeline (scene time, seconds) ---
+  sceneTime() { return this.lastSnap && !this.labActive && this.lastSnap[5] === this.gen ? this.lastSnap[0] : 0; },
+  allEvents() { return this.scene.timeline.concat(this.live.filter(e => !e.rec)); },
+  engineEvents() { return this.allEvents().filter(e => e.t != null); }, // what the engine should hold
+  timelineChanged() { this.save(); this.post({type: 'timeline', list: this.engineEvents()}); },
+  placeEvent(mx, my) {
+    if (this.allEvents().length >= CE.MAX_EVENTS) { this.toast(`At most ${CE.MAX_EVENTS} events per scene: delete some first.`); return; }
+    const sc = this.scene, e = {id: sc.nextEv++, type: this.evType, x: +mx.toFixed(2), y: +my.toFixed(2), v: +$('evspeed').value, s: +$('evstr').value};
+    this.selEv = e.id;
+    if (this.playing && !this.labActive) { // live: the engine stamps it and answers with the time
+      e.t = null; e.rec = this.recording; this.live.push(e); if (this.live.length > 48) this.live.shift();
+      this.post({type: 'event', ev: e}); this.save();
+    } else { e.t = +this.sceneTime().toFixed(3); sc.timeline.push(e); this.timelineChanged(); this.toast(`${CE.EVENTS[e.type].name} added to the timeline at ${e.t.toFixed(1)} s.`); }
+  },
+  onAck(m) { const e = this.live.find(x => x.id === m.id); if (!e) return;
+    if (m.t < 0) { this.live = this.live.filter(x => x !== e); this.toast(`The engine holds at most ${CE.MAX_EVENTS} events: this one was not placed.`); return; }
+    e.t = m.t;
+    if (e.rec) { this.live = this.live.filter(x => x !== e); const {rec, ...ev} = e; this.scene.timeline.push(ev); this.save(); } },
+  deleteEvent(id) { if (id == null) return; const n = this.scene.timeline.length + this.live.length;
+    this.scene.timeline = this.scene.timeline.filter(e => e.id !== id); this.live = this.live.filter(e => e.id !== id); this.selEv = null;
+    if (this.scene.timeline.length + this.live.length !== n) this.timelineChanged(); }, // the engine drops the wave too
+  rewind() { if (this.labActive) { this.toast('Rewind restarts the scene: go back to the Crowd tab first.'); return; } this.live = []; this.lastSnap = null; $('clock').textContent = '0:00.0';
+    this.sendScene(true);
+    this.toast('Rewound to 0:00.'); },
+  tlSpan() { const last = this.scene.timeline.reduce((m, e) => Math.max(m, e.t), 0);
+    return Math.max(+$('takelen').value || 30, Math.ceil((Math.max(last, this.sceneTime()) + 5) / 10) * 10); },
+  bindTimeline() {
+    const cv = $('tl'), px2t = (e) => { const r = cv.getBoundingClientRect(); return Math.max(0, (e.clientX - r.left - 6) / (r.width - 12) * this.tlSpan()); };
+    const hitEv = (e) => { const r = cv.getBoundingClientRect(), x = e.clientX - r.left, T = this.tlSpan(); let best = null, bd = 7;
+      for (const ev of this.engineEvents()) { const d = Math.abs(6 + ev.t / T * (r.width - 12) - x); if (d < bd) { bd = d; best = ev; } } return best; };
+    const onTl = (ev) => this.scene.timeline.includes(ev); // live events that were not recorded stay where they happened
+    cv.addEventListener('pointerdown', (e) => { const ev = hitEv(e); this.selEv = ev ? ev.id : null; cv.focus();
+      if (ev && onTl(ev)) { this.tlDrag = {ev, dx: ev.t - px2t(e), T: this.tlSpan(), t0: ev.t}; cv.setPointerCapture(e.pointerId); } });
+    cv.addEventListener('pointermove', (e) => { if (!this.tlDrag) { const ev = hitEv(e); cv.style.cursor = ev && onTl(ev) ? 'ew-resize' : ev ? 'pointer' : 'default'; return; }
+      const r = cv.getBoundingClientRect(), d = this.tlDrag; d.ev.t = +Math.max(0, (e.clientX - r.left - 6) / (r.width - 12) * d.T + d.dx).toFixed(2); });
+    const end = () => { const d = this.tlDrag; if (d) { this.tlDrag = null; if (d.ev.t !== d.t0) this.timelineChanged(); } };
+    cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+    // Keyboard: up/down select the previous/next event, left/right move it 0.1 s (shift: 1 s).
+    cv.addEventListener('keydown', (e) => {
+      const list = this.engineEvents().slice().sort((a, b) => a.t - b.t), i = list.findIndex(ev => ev.id === this.selEv);
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); if (!list.length) return;
+        const j = i < 0 ? 0 : Math.max(0, Math.min(list.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1))); this.selEv = list[j].id; }
+      else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && i >= 0 && onTl(list[i])) { e.preventDefault();
+        const ev = list[i]; ev.t = +Math.max(0, ev.t + (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 1 : 0.1)).toFixed(2); this.timelineChanged(); }
+    });
+  },
+  drawTimeline() {
+    const cv = $('tl'), r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+    if (cv.width !== Math.round(r.width * d) || cv.height !== Math.round(r.height * d)) { cv.width = Math.round(r.width * d); cv.height = Math.round(r.height * d); }
+    const c = cv.getContext('2d'), W = r.width, H = r.height, T = this.tTspan = this.tlDrag ? this.tlDrag.T : this.tlSpan(), x = (t) => 6 + t / T * (W - 12);
+    c.setTransform(d, 0, 0, d, 0, 0); c.fillStyle = '#151e1a'; c.fillRect(0, 0, W, H);
+    c.font = '10px ui-monospace,monospace'; c.fillStyle = '#4b5d52'; c.strokeStyle = '#23302a'; c.lineWidth = 1;
+    const step = T > 120 ? 30 : T > 60 ? 10 : 5;
+    for (let t = 0; t <= T; t += step) { const px = Math.round(x(t)) + 0.5; c.beginPath(); c.moveTo(px, 13); c.lineTo(px, H); c.stroke(); c.fillText(t + 's', px + 2, 10); }
+    const take = +$('takelen').value || 30; c.fillStyle = 'rgba(79,163,107,0.08)'; c.fillRect(x(0), 14, x(take) - x(0), H - 14);
+    for (const e of this.allEvents()) { if (e.t == null) continue; const D = CE.EVENTS[e.type], px = x(e.t), sel = this.selEv === e.id;
+      c.fillStyle = D.col; c.globalAlpha = e.rec === false ? 0.45 : 1; c.fillRect(px - 1, 16, 2, H - 20);
+      c.beginPath(); c.moveTo(px, 15); c.lineTo(px + 5, 20); c.lineTo(px, 25); c.lineTo(px - 5, 20); c.closePath(); c.fill();
+      if (sel) { c.strokeStyle = '#e6ece8'; c.lineWidth = 1.5; c.stroke(); c.lineWidth = 1; }
+      c.fillStyle = '#e6ece8'; c.globalAlpha = sel ? 1 : 0.7; c.font = '10px system-ui,sans-serif'; c.fillText(D.name, px + 6, H - 6); c.globalAlpha = 1; }
+    const ph = x(Math.min(T, this.sceneTime())); c.fillStyle = '#e6ece8'; c.fillRect(Math.round(ph), 13, 1.5, H - 13);
+    $('tlinfo').textContent = `${this.scene.timeline.length} event${this.scene.timeline.length === 1 ? '' : 's'}` + (this.live.some(e => !e.rec) ? ` · ${this.live.filter(e => !e.rec).length} live (not recorded)` : '');
+  },
   setTab(t) {
     this.tab = t; document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
     $('tab-crowd').hidden = t !== 'crowd'; $('tab-lab').hidden = t !== 'lab';
-    if (t === 'crowd' && this.labActive) { this.labActive = false; this.sendScene(); }
+    if (t === 'crowd' && this.labActive) { this.labActive = false; this.live = []; this.sendScene(true); } // the lab replaced the scene: start it afresh
   },
   rerollVoices() {
     const sc = this.scene; for (const a of sc.agents) a.traits = CE.rollTraits(sc.seed, a.id, sc.femaleShare ?? 0.5);
-    $('seed').value = sc.seed; this.changed(true); this.toast('Voices re-rolled.');
+    $('seed').value = sc.seed; this.newScene(); this.toast('Voices re-rolled.');
   },
   loadPreset(k) {
     this.scene = CE.buildScene(k, this.scene.seed, this.scene.femaleShare ?? 0.5); this.sel = null; this.soloIds = [];
-    Map2D.fit(); this.syncControls(); this.changed(true); this.toast(CE.PRESETS[k].name + ' loaded.');
+    Map2D.fit(); this.syncControls(); this.newScene(); this.toast(CE.PRESETS[k].name + ' loaded.');
   },
+  // A different scene (preset, file, re-roll): no live events, mood or scene time carry over.
+  newScene() { this.live = []; this.selEv = null; this.lastSnap = null; this.save(); this.inspector(); this.sendScene(true); },
   changed(structural) { this.save(); this.inspector(); if (structural) this.sendScene(); },
   post(m) { if (this.node) this.node.port.postMessage(m); },
-  sendScene() { if (!this.node) return; this.labActive = false; this.post({type: 'scene', scene: this.scene});
+  // The engine gets the timeline plus live events not recorded, so an edit does not drop a
+  // wave in flight; the generation tags snapshots so a stale one is never drawn on a new scene.
+  sendScene(rewind) { if (!this.node) return; this.labActive = false; this.gen++;
+    this.post({type: 'scene', scene: {...this.scene, timeline: this.engineEvents()}, rewind: !!rewind, gen: this.gen});
     this.post({type: 'solo', ids: this.soloIds}); this.loadIR(); },
   ensureAudio() {
     if (!this._audio) this._audio = this.startAudio().catch((e) => { this._audio = null;
@@ -1748,7 +2169,7 @@ const App = {
     this.node = new AudioWorkletNode(ctx, 'crowd-engine', {numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [2, 1],
       processorOptions: {scene: this.scene, live: true}});
     this.node.connect(this.master, 0); this.node.connect(this.conv, 1);
-    this.node.port.onmessage = (e) => { this.lastSnap = e.data; }; // [time, speaking count, level per agent...]
+    this.node.port.onmessage = (e) => { if (e.data.type === 'evAck') this.onAck(e.data); else this.lastSnap = e.data; }; // snapshots are Float32Arrays
     this.loadIR();
     this.post({type: 'solo', ids: this.soloIds});
   },
@@ -1791,10 +2212,13 @@ const App = {
     const t = a ? a.traits : null;
     const dist = a ? Math.hypot(a.x - sc.listener.x, a.y - sc.listener.y).toFixed(1) : '';
     el.innerHTML = (a ? `<div class="kv"><span>Agent</span><span>#${a.id}</span><span>Table</span><span>#${a.group} (${g ? g.members.length : 0} people)</span>
-      <span>Distance</span><span>${dist} m</span><span>Register</span><span>${t.f0} Hz</span><span>Tract length</span><span>${t.vtl}</span>
+      <span>Distance</span><span>${dist} m</span><span>State</span><span id="insp-state">–</span>
+      <span title="Energy 0-1 (0.25 neutral)">Energy</span><span id="insp-e"><b>–</b><span class="moodbar"><i></i></span></span>
+      <span title="Feeling −1 upset … +1 happy">Feeling</span><span id="insp-f"><b>–</b><span class="moodbar"><i></i></span></span>
+      <span title="Attention 0-1: how hushed and focused the agent is">Attention</span><span id="insp-a"><b>–</b><span class="moodbar"><i></i></span></span><span>Register</span><span>${t.f0} Hz</span><span>Tract length</span><span>${t.vtl}</span>
       <span>Pitch range</span><span>${t.range}</span><span>Breathiness</span><span>${t.breath}</span><span>Roughness</span><span>${t.rough}</span>
       <span>Jitter</span><span>${(t.jit * 100).toFixed(2)}%</span><span>Talkativeness</span><span>${t.talk}</span><span>Loudness</span><span>${t.loud} dB</span>
-      <span>State</span><span id="insp-state">–</span></div>` : `<div class="kv"><span>Table</span><span>#${g.id}</span><span>People</span><span>${g.members.length}</span></div>`) +
+      </div>` : `<div class="kv"><span>Table</span><span>#${g.id}</span><span>People</span><span>${g.members.length}</span></div>`) +
       `<div class="btns" style="margin-top:8px">${a ? '<button id="soloa" title="Hear only this agent.">Solo agent</button>' : ''}
        <button id="solog" title="Hear only this table.">Solo table</button><button id="clrsolo" title="Hear everyone.">Clear solo</button></div>`;
     if ($('soloa')) $('soloa').onclick = () => this.setSolo([a.id]);
@@ -1809,6 +2233,7 @@ const App = {
     const clampX = (x) => Math.max(0.2, Math.min(this.scene.w - 0.2, x)), clampY = (y) => Math.max(0.2, Math.min(this.scene.h - 0.2, y));
     cv.addEventListener('pointerdown', (e) => {
       const [mx, my] = pos(e), sc = this.scene, h = Map2D.hit(mx, my);
+      if (this.tool === 'event') { if (mx < 0 || my < 0 || mx > sc.w || my > sc.h) return; this.placeEvent(mx, my); return; }
       if (this.tool === 'listener') { sc.listener = {x: clampX(mx), y: clampY(my)}; this.post({type: 'listener', ...sc.listener}); this.changed(false); this.drag = {kind: 'listener'}; cv.setPointerCapture(e.pointerId); return; }
       if (this.tool === 'table') { if (mx < 0 || my < 0 || mx > sc.w || my > sc.h) return;
         if (sc.agents.length + +$('tablesize').value > CE.MAX_AGENTS) { this.toast(`The engine takes at most ${CE.MAX_AGENTS} agents.`); return; }
@@ -1818,7 +2243,7 @@ const App = {
           this.soloIds = this.soloIds.filter(id => sc.agents.some(a => a.id === id)); this.changed(true); } return; }
       if (!h) { this.sel = null; this.inspector(); return; }
       if (h.kind === 'listener') this.drag = {kind: 'listener'};
-      else if (h.kind === 'agent') { this.sel = {agent: h.agent.id, group: h.agent.group}; this.drag = {kind: 'agent', a: h.agent, dx: h.agent.x - mx, dy: h.agent.y - my}; }
+      else if (h.kind === 'agent') { const [ax, ay] = Map2D.posOf(h.agent); this.sel = {agent: h.agent.id, group: h.agent.group}; this.drag = {kind: 'agent', a: h.agent, dx: ax - mx, dy: ay - my}; }
       else { this.sel = {group: h.group.id}; this.drag = {kind: 'group', g: h.group, x: mx, y: my}; }
       this.inspector(); cv.setPointerCapture(e.pointerId);
     });
@@ -1841,16 +2266,20 @@ const App = {
       const t = this.lastSnap[0]; $('clock').textContent = `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
       const S = this.lastSnap;
       $('voicecount').textContent = this.labActive ? 'Voice Lab' : `${S[1] | 0} speaking · near ${S[2] | 0} · mid ${S[3] | 0} · far ${S[4] | 0}`;
-      if (this.sel && this.sel.agent != null && $('insp-state')) { const i = this.scene.agents.findIndex(a => a.id === this.sel.agent), o = CE.SNAP_HEAD + 4 * i;
-        $('insp-state').textContent = this.labActive ? 'Voice Lab active' : (o + 3 < S.length && S[o] > 0 ? 'speaking · ' + ['near voice', 'mid cluster', 'far bed'][S[o + 3] | 0] : 'listening'); }
+      if (this.sel && this.sel.agent != null && $('insp-state')) { const i = this.scene.agents.findIndex(a => a.id === this.sel.agent), o = CE.SNAP_HEAD + CE.SNAP_STRIDE * i;
+        $('insp-state').textContent = this.labActive ? 'Voice Lab active' : (o + 3 < S.length && S[o] > 0 ? 'speaking · ' + ['near voice', 'mid cluster', 'far bed'][S[o + 3] | 0] : 'listening');
+        if (!this.labActive && o + 6 < S.length) { const bar = (id, v, lo) => { const el = $(id); if (!el) return; el.firstChild.textContent = (lo < 0 && v > 0 ? '+' : '') + v.toFixed(2);
+            const i2 = el.querySelector('i'); const z = lo < 0 ? 50 : 0, p = lo < 0 ? 50 * v : 100 * v; i2.style.left = Math.min(z, z + p) + '%'; i2.style.width = Math.abs(p) + '%'; };
+          bar('insp-e', S[o + 4], 0); bar('insp-f', S[o + 5], -1); bar('insp-a', S[o + 6], 0); } }
     }
-    // The engine moves walkers; the map draws from the snapshot while it matches the scene.
-    const ok = this.playing && !this.labActive && this.lastSnap && this.lastSnap.length === CE.SNAP_HEAD + 4 * this.scene.agents.length;
+    // The engine moves walkers and fleeing agents; the map draws from the snapshot (also when
+    // stopped) while it belongs to this scene. Fled agents' places are runtime state: Rewind and
+    // export start from the authored seats. Walkers' positions are kept in the scene (M3).
+    const ok = !this.labActive && this.lastSnap && this.lastSnap[5] === this.gen && this.lastSnap.length === CE.SNAP_HEAD + CE.SNAP_STRIDE * this.scene.agents.length;
     Map2D.snap = ok ? this.lastSnap : null;
-    // Walkers' positions follow the engine, so drag, inspector distance and Stop all see where they are.
-    if (ok) { const S = this.lastSnap, H = CE.SNAP_HEAD, ag = this.scene.agents;
-      for (let i = 0; i < ag.length; i++) if (ag[i].walk) { ag[i].x = +S[H + 4 * i + 1].toFixed(2); ag[i].y = +S[H + 4 * i + 2].toFixed(2); } }
-    this.drawMeter();
+    if (ok && this.playing) { const S = this.lastSnap, H = CE.SNAP_HEAD, ag = this.scene.agents;
+      for (let i = 0; i < ag.length; i++) if (ag[i].walk) { ag[i].x = +S[H + CE.SNAP_STRIDE * i + 1].toFixed(2); ag[i].y = +S[H + CE.SNAP_STRIDE * i + 2].toFixed(2); } }
+    this.drawMeter(); this.drawTimeline();
     requestAnimationFrame(() => this.frame());
   },
   drawMeter() {
@@ -1889,7 +2318,7 @@ const App = {
   },
   async testPack() {
     const btn = $('testpack'); btn.disabled = true; this.toast('Rendering the listening-test pack…');
-    try { const zip = await buildTestPack((m) => this.status(m)); download(zip, 'crowd_engine_listening_tests_M1_M3.zip'); this.status('Listening-test pack downloaded.'); }
+    try { const zip = await buildTestPack((m) => this.status(m)); download(zip, 'crowd_engine_listening_tests_M1_M4.zip'); this.status('Listening-test pack downloaded.'); }
     catch (e) { this.toast('Test pack failed: ' + e.message); }
     btn.disabled = false;
   },
@@ -1911,15 +2340,19 @@ async function renderOffline(opts, seconds, onProgress) {
   const node = new AudioWorkletNode(ctx, 'crowd-engine', {numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [2, 1],
     processorOptions: {scene: opts.scene, lab: opts.lab}});
   node.connect(ctx.destination, 0);
-  if (opts.room && opts.scene) {
+  if (opts.room && (opts.scene || opts.lab)) {
     const conv = ctx.createConvolver(); conv.normalize = false;
-    const [L, R] = CE.genIR(opts.room, opts.scene.seed, SR); const b = ctx.createBuffer(2, L.length, SR);
+    const [L, R] = CE.genIR(opts.room, opts.scene ? opts.scene.seed : 1, SR); const b = ctx.createBuffer(2, L.length, SR);
     b.copyToChannel(L, 0); b.copyToChannel(R, 1); conv.buffer = b; node.connect(conv, 1); conv.connect(ctx.destination);
   }
   if (onProgress) { const step = Math.max(1, Math.floor(seconds / 20)); for (let s = step; s < seconds; s += step)
     ctx.suspend(s).then(() => { onProgress(s / seconds); ctx.resume(); }); }
+  // Self-test hook: events sent as live messages mid-render; the engine's time stamps come back.
+  const acks = []; node.port.onmessage = (e) => { if (e.data && e.data.type === 'evAck') acks.push(e.data); };
+  for (const l of opts.live || []) ctx.suspend(l.at).then(() => { node.port.postMessage({type: 'event', ev: l.ev}); ctx.resume(); });
   const buf = await ctx.startRendering();
-  return [buf.getChannelData(0), buf.getChannelData(1)];
+  await new Promise(r => setTimeout(r, 20)); // let the last acks arrive
+  const out = [buf.getChannelData(0), buf.getChannelData(1)]; out.acks = acks; return out;
 }
 function wavBlob(chans) { // 24-bit PCM
   const n = chans[0].length, nc = chans.length, ba = 3 * nc, data = new Uint8Array(44 + n * ba), dv = new DataView(data.buffer);
@@ -1957,6 +2390,10 @@ async function zipBlob(files) {
 }
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); }
+// Same loudness for every clip (RMS over the active part, peak capped), so level is no clue.
+function loudNorm(chs, rms, peakCap) { let e = 0, n = 0, pk = 0;
+  for (const c of chs) for (let i = 0; i < c.length; i++) { const v = Math.abs(c[i]); if (v > pk) pk = v; if (v > 1e-4) { e += v * v; n++; } }
+  if (!n) return; const g = Math.min(rms / Math.sqrt(e / n), peakCap / pk); for (const c of chs) for (let i = 0; i < c.length; i++) c[i] *= g; }
 function peakNorm(chs, target) { let pk = 0; for (const c of chs) for (let i = 0; i < c.length; i++) pk = Math.max(pk, Math.abs(c[i]));
   if (pk > target) { const g = target / pk; for (const c of chs) for (let i = 0; i < c.length; i++) c[i] *= g; } return pk; }
 
@@ -2032,6 +2469,35 @@ Pass: at least 2 of 3 listeners choose the turn-taking clip (see key), and its m
 Pass: at least 2 of 3 listeners choose "crowd" for clip_far, and nobody reports a jump or click.
 `});
   }
+  // M4: reactions (20 clips at 6 m in the restaurant, shuffled) and a stadium Goal.
+  {
+    const kinds = [['laugh', 3, 0.45, 0.8], ['cheer', 4, 0.9, 0.8], ['gasp', 5, 0.6, -0.5], ['scream', 6, 1, -1]], list = [];
+    for (const [nm, k, e, f] of kinds) for (let v = 0; v < 5; v++) list.push({nm, k, e, f, reg: LAB_REGISTERS[v % LAB_REGISTERS.length], seed: 300 + 17 * v + k});
+    const r = new CE.Rng(CE.hash3(2026, CE.STREAM.SHUFFLE, 4)); for (let i = list.length - 1; i > 0; i--) { const j = r.int(i + 1); [list[i], list[j]] = [list[j], list[i]]; }
+    let key = 'clip,reaction,register,seed\n';
+    for (let i = 0; i < list.length; i++) { const c = list[i], nm = `clip${String(i + 1).padStart(2, '0')}`;
+      onStatus && onStatus(`Rendering M4 reaction clip ${i + 1} of ${list.length}…`);
+      const x = await renderOffline({lab: {traits: c.reg, flavour: 'continental', seed: c.seed, continuous: false, kind: c.k, dist: 6, room: 'restaurant', energy: c.e, feeling: c.f}, room: 'restaurant'}, 3.5);
+      loudNorm(x, 0.1, 0.89); files.push({name: `M4_reactions/${nm}.wav`, data: wavBlob(x)}); key += `${nm},${c.nm},${c.reg.name},${c.seed}\n`; }
+    files.push({name: 'M4_reactions/KEY_do_not_open_until_done.csv', data: key});
+    files.push({name: 'M4_reactions/INSTRUCTIONS.txt', data:
+`M4 reaction test (Crowd Engine). Headphones. Each listener alone. Do not open the key until done.
+Each clip is one person reacting, heard from 6 m in a restaurant.
+1. Play each clip (in order, once or twice). Choose one: laugh / cheer / gasp / scream / other.
+2. Rate how convincing it is as a real person, 1 (not at all) to 5 (completely).
+Pass: >= 80% correct per reaction type across listeners, and mean convincing rating >= 3.
+`});
+    const g = CE.buildScene('stadium', 2024, 0.5), B = CE.BOWL; g.timeline = [{id: 1, t: 8, type: 'goal', x: B.cx + (B.a1 + B.a2) / 2, y: B.cy}];
+    onStatus && onStatus('Rendering M4 stadium goal clip…'); const rg = await renderOffline({scene: g, room: 'stadium'}, 40);
+    peakNorm(rg, 0.89); files.push({name: 'M4_goal/clip_goal.wav', data: wavBlob(rg)});
+    files.push({name: 'M4_goal/INSTRUCTIONS.txt', data:
+`M4 stadium goal (Crowd Engine). Headphones. Each listener alone. Do not read the note at the end first.
+Play clip_goal.wav once (40 s, a 500-agent stadium heard from a seat in the south stand).
+Describe in your own words what happens and where. The listener notes the words; do not prompt.
+Pass: >= 2 of 3 listeners describe the reaction as starting on one side and moving round.
+(Note for the person running the test: the goal is in the east stand at 8 s.)
+`});
+  }
   return zipBlob(files);
 }
 
@@ -2042,7 +2508,7 @@ async function selfTest() {
   const box = $('selftest'); box.style.display = 'block';
   const rows = []; const out = {done: false, results: rows};
   window.__selftest = out;
-  const show = () => { box.innerHTML = `<h2 style="font-size:14px;color:#e6ece8">Crowd Engine self-test — M1, M2 and M3 machine-checkable criteria</h2>
+  const show = () => { box.innerHTML = `<h2 style="font-size:14px;color:#e6ece8">Crowd Engine self-test — M1–M4 machine-checkable criteria</h2>
     <table><tr><th>Criterion</th><th>Result</th><th>Detail</th></tr>${rows.map(r => `<tr><td>${r.name}</td><td class="${r.status}">${r.status.toUpperCase()}</td><td>${r.detail}</td></tr>`).join('')}</table>
     <p class="muted">${out.done ? 'Done.' : 'Running…'} Listening criteria [L] are not machine-checkable: use Voice Lab → Listening test pack.</p>`; };
   const add = (name, ok, detail) => { rows.push({name, status: ok === null ? 'info' : ok ? 'pass' : 'fail', detail}); show(); };
@@ -2164,16 +2630,99 @@ async function selfTest() {
       'Voice.fadeOut': CE.Voice.prototype.fadeOut, 'Voice.setFric': CE.Voice.prototype.setFric, 'Voice.newPeriod': CE.Voice.prototype.newPeriod,
       'planPhrase': CE.planPhrase, 'planBackchannel': CE.planBackchannel, 'planLaugh': CE.planLaugh, 'genPhrase': CE.genPhrase,
       'Rng.seed': CE.Rng.prototype.seed, 'Rng.u32': CE.Rng.prototype.u32, 'Rng.next': CE.Rng.prototype.next, 'Rng.range': CE.Rng.prototype.range,
-      'Rng.int': CE.Rng.prototype.int, 'Rng.normal': CE.Rng.prototype.normal, 'Rng.lognormal': CE.Rng.prototype.lognormal};
+      'Rng.int': CE.Rng.prototype.int, 'Rng.normal': CE.Rng.prototype.normal, 'Rng.lognormal': CE.Rng.prototype.lognormal,
+      'Engine.moodUpdate': CE.Engine.prototype.moodUpdate, 'Engine.impulse': CE.Engine.prototype.impulse, 'Engine.fireEvent': CE.Engine.prototype.fireEvent,
+      'Engine.reactAgain': CE.Engine.prototype.reactAgain, 'Engine.hushed': CE.Engine.prototype.hushed, 'Engine.laughMul': CE.Engine.prototype.laughMul,
+      'Voice.style': CE.Voice.prototype.style, 'planCheer': CE.planCheer, 'planGasp': CE.planGasp, 'planScream': CE.planScream};
     const bad = [];
     for (const k in fns) { const src = fns[k].toString().replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/'[^']*'|`[^`]*`/g, "''");
       const body = src.slice(src.indexOf('{'));
       if (/\bnew\s/.test(body)) bad.push(k + ': new'); if (/=>|\bfunction\b/.test(body)) bad.push(k + ': closure');
-      if (/(^|[=(,:?]|\breturn)\s*\[/m.test(body)) bad.push(k + ': array literal'); }
+      if (/(^|[=(,:?[]|\breturn)\s*\[/m.test(body)) bad.push(k + ': array literal'); }
     add('M3 · no new, array literals or closures in the per-quantum render path (source scan)', bad.length === 0,
       bad.length ? bad.join(', ') : `${Object.keys(fns).length} functions scanned. The flat-heap check over 60 s runs in Node with a forced GC: tools/heapcheck.js.`);
   }
+  // M4: Goal sweep through the 500-agent stadium
+  {
+    const r = m4SweepTest(); await tick();
+    const sc = CE.buildScene('stadium', 1729, 0.5); sc.timeline = [{id: 1, t: 10, type: 'goal', x: r.ex, y: r.ey}];
+    const [L, R] = await renderOffline({scene: sc, room: sc.room}, 72);
+    const win = (a, b) => { let e = 0; for (let i = Math.round(a * SR); i < Math.round(b * SR); i++) e += L[i] * L[i] + R[i] * R[i]; return e / ((b - a) * SR); };
+    const base = win(2, 10), db = (v) => 10 * Math.log10(v / base); let rise = -99;
+    for (let t = 10; t < 18; t += 0.5) rise = Math.max(rise, db(win(t, t + 1)));
+    const back = db(win(68, 70)), tau = 20; let pk = 0; for (let i = 0; i < L.length; i++) pk = Math.max(pk, Math.abs(L[i]), Math.abs(R[i]));
+    const ok = r.ok && rise >= 12 && back <= 3 && pk < 1;
+    add('M4 · Goal in the north stand: sectors react in order of distance, each within ±20% of d/v + 0.5 s; total +12 dB within 8 s, back within 3 dB by 3τ', ok,
+      `Sector onsets (level 6 dB over its pre-event level; d = distance from the event to the sector's talkers, mean): ${r.lines.join('; ')}. ` +
+      `Order: ${r.orderOK ? 'by distance' : 'OUT OF ORDER'} (pairs closer than 10% in distance may tie). ` +
+      `Rendered mix (peak ${(20 * Math.log10(pk)).toFixed(1)} dBFS, must not clip): rise ${rise.toFixed(1)} dB within 8 s; ${back.toFixed(1)} dB over baseline at 58-60 s after the goal (3τ = ${3 * tau} s). ` +
+      `Sector levels are the summed source power of each sector's talkers (the stereo mix cannot be split by sector); the total is measured on the rendered audio.`);
+  }
+  // M4: hush in the restaurant
+  {
+    const r = m4HushTest(8); await tick();
+    add('M4 · Hush in the restaurant: talk within 5 m drops 80% before talk at 15 m drops; it recovers as attention decays', r.ok,
+      `8 seeds, event in a corner; ${r.nn} talkers within 5 m, ${r.nf} at 13-17 m. Within 5 m: −80% at ${r.t80n} s. At 15 m: first −30% at ${r.t30f} s. ` +
+      `Both back to 70% of their pre-event activity at ${r.rec} s (attention decays with τ 8 s). Activity is the share of agents speaking, 1 s mean, pooled over seeds.`);
+  }
+  // M4: determinism with events, live and on the timeline
+  {
+    // A Crash already on the timeline, then a Joke and a Danger (agents flee) sent live.
+    const sc = CE.buildScene('cafe', 77, 0.5), ev = {id: 2, type: 'joke', x: 8, y: 5, v: 4, s: 1}, ev2 = {id: 3, type: 'danger', x: 3, y: 3, v: 8, s: 1};
+    sc.timeline = [{id: 1, type: 'crash', t: 1, x: 12, y: 7, v: 20, s: 0.7}];
+    const live = await renderOffline({scene: sc, room: 'cafe', live: [{at: 3.2, ev}, {at: 5.1, ev: ev2}]}, 10);
+    const tS = live.acks.length === 2 ? live.acks[0].t : null, tS2 = live.acks.length === 2 ? live.acks[1].t : null;
+    const sc2 = JSON.parse(JSON.stringify(sc)); sc2.timeline.push({...ev2, t: tS2}, {...ev, t: tS});
+    const t1 = await renderOffline({scene: sc2, room: 'cafe'}, 10), t2 = await renderOffline({scene: sc2, room: 'cafe'}, 10);
+    const same = (a, b) => { for (let c = 0; c < 2; c++) for (let i = 0; i < a[c].length; i++) if (a[c][i] !== b[c][i]) return false; return true; };
+    const quiet = await renderOffline({scene: sc, room: 'cafe'}, 10); const differs = !same(quiet, t1);
+    const ok = tS != null && same(live, t1) && same(t1, t2) && differs;
+    add('M4 · same seed and timeline render bit-identical audio, with events placed live and on the timeline', ok,
+      `Café with a Crash on the timeline at 1 s; a Joke and a Danger sent live at 3.2 s and 5.1 s (stamped ${tS == null ? 'no answer' : tS.toFixed(4) + ' s and ' + tS2.toFixed(4) + ' s'}), then the same events on the timeline at those stamps: ` +
+      `live = timeline ${same(live, t1)}, timeline twice ${same(t1, t2)}; the event changes the render: ${differs}. Live events land on a 512-sample grid, so a recorded take re-renders exactly.`);
+  }
   out.done = true; show();
+}
+// M4 sweep: a Goal in the north stand of the 500-agent stadium. Sector level is the summed
+// source power (loudness × mood gain)^2 of the sector's talkers, in 0.1 s steps; sectors are
+// 45° around the bowl centre, the first centred on north.
+function m4SweepTest() {
+  const sc = CE.buildScene('stadium', 1729, 0.5), B = CE.BOWL, ex = B.cx, ey = B.cy - (B.b1 + B.b2) / 2, T0 = 10, step = 0.1;
+  sc.timeline = [{id: 1, t: T0, type: 'goal', x: ex, y: ey}];
+  const e = new CE.Engine(SR, false); e.setScene(sc);
+  const sec = new Uint8Array(e.n), dS = new Float64Array(8), nS = new Float64Array(8);
+  for (let a = 0; a < e.n; a++) { const az = Math.atan2(e.ax[a] - B.cx, -(e.ay[a] - B.cy)); // 0 = north, clockwise
+    sec[a] = ((Math.floor((az + Math.PI / 8) / (Math.PI / 4)) % 8) + 8) % 8; dS[sec[a]] += Math.hypot(e.ax[a] - ex, e.ay[a] - ey); nS[sec[a]]++; }
+  const N = Math.round(40 / step), lv = Array.from({length: 8}, () => new Float64Array(N));
+  for (let q = 0; q < N; q++) { e.runSim(step); for (let a = 0; a < e.n; a++) if (e.t < e.uttEnd[a]) { const g = e.loud[a] * e.uttG[a]; lv[sec[a]][q] += g * g; } }
+  const names = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'], rows = []; let ok = true;
+  for (let k = 0; k < 8; k++) {
+    const x = lv[k], sm = (i) => { let s2 = 0, c = 0; for (let j = Math.max(0, i - 2); j <= Math.min(N - 1, i + 2); j++) { s2 += x[j]; c++; } return s2 / c; };
+    let pre = 0; for (let i = 10; i < T0 / step - 2; i++) pre += x[i]; pre /= T0 / step - 12;
+    let on = null; for (let i = T0 / step; i < N; i++) if (sm(i) > 4 * pre) { on = (i + 1) * step - T0; break; }
+    const d = dS[k] / nS[k], dv = d / 30, inWin = on != null && on >= 0.8 * dv - 0.5 && on <= 1.2 * dv + 0.5;
+    if (!inWin) ok = false; rows.push({k, d, on, dv, inWin});
+  }
+  let orderOK = true; for (const a of rows) for (const b of rows) if (b.d > a.d * 1.1 && a.on != null && b.on != null && b.on < a.on) orderOK = false;
+  return {ok: ok && orderOK, orderOK, ex, ey, lines: rows.sort((a, b) => a.d - b.d).map(r => `${names[r.k]} ${r.d.toFixed(0)} m: ${r.on == null ? 'none' : r.on.toFixed(1) + ' s'} (d/v ${r.dv.toFixed(2)})${r.inWin ? '' : ' ✗'}`)};
+}
+// M4 hush: share of agents speaking within 5 m and at 13-17 m of a Hush in a restaurant corner.
+function m4HushTest(nSeeds) {
+  const step = 0.1, T0 = 10, LEN = 50, ex = 1.5, ey = 1.5, N = Math.round(LEN / step), A = new Float64Array(N), Bf = new Float64Array(N); let nn = 0, nf = 0;
+  for (let k = 0; k < nSeeds; k++) {
+    const sc = CE.buildScene('restaurant', 100 + k * 37, 0.5); sc.timeline = [{id: 1, t: T0, type: 'hush', x: ex, y: ey}];
+    const e = new CE.Engine(SR, false); e.setScene(sc); const near = [], far = [];
+    for (let a = 0; a < e.n; a++) { const d = Math.hypot(e.ax[a] - ex, e.ay[a] - ey); if (d <= 5) near.push(a); else if (d >= 13 && d <= 17) far.push(a); }
+    nn += near.length; nf += far.length;
+    for (let q = 0; q < N; q++) { e.runSim(step); for (const i of near) if (e.t < e.uttEnd[i]) A[q]++; for (const i of far) if (e.t < e.uttEnd[i]) Bf[q]++; }
+  }
+  const sm = (x) => Array.from(x, (_, i) => { let s2 = 0, c = 0; for (let j = Math.max(0, i - 9); j <= i; j++) { s2 += x[j]; c++; } return s2 / c; });
+  const a = sm(A.map(v => v / nn)), b = sm(Bf.map(v => v / nf)), i0 = T0 / step;
+  const pre = (x) => { let s2 = 0; for (let i = 20; i < i0; i++) s2 += x[i]; return s2 / (i0 - 20); }, pa = pre(a), pb = pre(b);
+  const first = (x, th, from) => { for (let i = from; i < N; i++) if (x[i] <= th) return +((i + 1) * step - T0).toFixed(1); return null; };
+  const t80n = first(a, 0.2 * pa, i0), t30f = first(b, 0.7 * pb, i0);
+  let rec = null; if (t80n != null) for (let i = i0 + Math.round((t80n + 3) / step); i < N; i++) if (a[i] >= 0.7 * pa && b[i] >= 0.7 * pb) { rec = +((i + 1) * step - T0).toFixed(1); break; }
+  return {ok: t80n != null && t30f != null && t80n < t30f && rec != null && rec <= 30, t80n, t30f, rec, nn, nf};
 }
 // M3 tier-level test: one talker walks straight at the listener from 60 m to 1 m at 1.4 m/s,
 // repeating one phrase so that only the tier changes. Level per utterance, divided by the
