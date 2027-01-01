@@ -78,7 +78,8 @@ pools (max 1,000 agents, 32 near voices, 8 clusters × 4 lanes, 2,048 pending ev
 **D4. Worklet outputs.** The worklet has three stereo outputs: near, mid and far. Each goes
 to its own `ConvolverNode` (D13) plus a dry path. All three are summed to the master. A
 soft clipper sits on the master in preview only, never in export. *Reason:* stems are
-produced natively and add up exactly to the mix.
+produced natively and add up exactly to the mix. *(Superseded 2027-01-01: the soft clipper is
+replaced by the D24 limiter in preview and export.)*
 
 **D5. Fixed 48 kHz.** Both contexts are created with `sampleRate: 48000`, and the browser
 resamples to the device. *Reason:* 48 kHz is the film/TV delivery standard. A fixed rate
@@ -284,7 +285,8 @@ fade length. Folding has no fade and no dip.
 - **Loops:** default length 120 s, range 10–600 s. Exports near, mid and far stems plus
   the mix.
 - **Normalisation:** one optional gain applied jointly to all stems, which keeps their sum
-  intact. No limiter.
+  intact. A peak limiter (D24) is on by default; *amended 2027-01-01 by the user's choice,
+  was "No limiter".*
 - **Bundling:** multiple files go into a store-only ZIP built by a small inline writer
   (CRC32, no library).
 - **Names:** `{preset}_s{seed}_{len}s_{stem}.wav`.
@@ -292,6 +294,32 @@ fade length. Folding has no fade and no dip.
   chosen distance with trimmed silence.
 - **Scene file:** saved and loaded as JSON (seed, zones, settings, timeline), and
   autosaved to `localStorage`.
+
+**D24. Output peak limiter** *(added 2027-01-01; the user chose it over per-room trims or a
+warning only).*
+- **Where:** after the master gain, on the sum of the dry mix and the reverb. The same
+  `Limiter` class runs in preview (in its own worklet node) and over the rendered export, so
+  they match. It replaces preview's soft clipper (D4). Rewind and a new scene reset it, as an
+  export starts fresh.
+- **Not limited:** listening-test clips (normalised instead) and the Voice Lab clip (about
+  −6 dBFS, raw).
+- **How:**
+  - Look-ahead 5 ms, ceiling −1 dBFS sample peak, release τ 150 ms.
+  - One gain for both channels, so the image does not shift.
+  - Gain reduction never overshoots: a sliding minimum of the required gain, smoothed by a
+    box average of the same length, reaches the target before the peak.
+- **Exact:** the gain is held in integer fixed point. A signal that never reaches the ceiling
+  comes out bit-identical to the input (delayed by 5 ms), and every render is reproducible
+  (D18).
+- **Export:** the 5 ms delay is compensated, so a take keeps its exact length and timing. The
+  export reports the largest gain reduction.
+- **Off:** the limiter can be switched off (saved with the scene) for a raw render. Preview
+  then clips hard at the device, and the export warns if it clips.
+- **Readout:** below the output meter, the largest reduction in the last 1.5 s.
+- **Stems (M5):** one linked gain, computed from the mix and applied to every stem. The stems
+  then still sum to the mix exactly.
+- *Reason:* events can be about 30 dB louder than chatter (D12 and Lombard). Small rooms with a
+  Goal or Danger near the listener reached +28 dBFS. A per-room trim would bury normal chatter.
 
 **D21. Non-speech sounds.**
 - *Footsteps:* a simple Footfall-style model. Heel and toe impulses go through
@@ -420,6 +448,11 @@ mood colours on the map.
 - [M] ✅ The same seed and timeline give a bit-identical render, both when events are placed
   live and when they are placed on the timeline. *(Café, a Joke sent live mid-render and the
   same Joke on the timeline at the engine's stamp: identical; timeline twice: identical.)*
+- [M] ✅ **Output limiter (D24, added 2027-01-01).** A Danger 1 m from the café listener, raw
+  above −1 dBFS, renders with no sample above −1 dBFS, also at master +6 dB. Two limited
+  renders are identical. A mix below the ceiling comes out bit-identical with and without the
+  limiter. *(Self-test: raw +25.1 dBFS → −1.00 dBFS, 26.1 dB of gain reduction; identical;
+  identical.)*
 - [L] ⏳ **Reaction identification.** *(Pack: `M4_reactions/`, 20 clips at 6 m.)*
   1. 20 clips (laugh, cheer, gasp, scream, 5 variations each) in random order.
   2. Forced choice from laugh / cheer / gasp / scream / other.
@@ -577,7 +610,7 @@ system font, no page scroll at 1280×800.
 ### Amendments to the decisions, with reasons
 - **D1, file:// loading.** Chrome refuses to load a worklet from a `blob:null` URL, which is what a page opened from `file://` gets. The worklet loads from a `data:` URL on `file://` and from a Blob URL over http(s). The engine source sits in one `<script type="text/plain">` block, which the worklet, the main thread (self-test, planning) and Node dev tests all run.
 - **D1/D3, ticks and snapshots.** The simulation ticks every quantum (128 samples), not every 4. That is cheap at M2 scale; revisit in M3. Snapshots carry time, speaking count and a level per agent, posted (copied) about 31 times a second. The posting allocates; accepted, as the critic noted.
-- **D4, outputs.** The worklet has a dry stereo output and a mono reverb send into a native `ConvolverNode` (normalize = false). The send is constant (1/rc, where rc is the room's critical distance), so the direct-to-reverberant balance follows distance. Near/mid/far outputs come with distance stems in M5. The preview soft clipper has unity gain below −2 dBFS, so preview level matches export.
+- **D4, outputs.** The worklet has a dry stereo output and a mono reverb send into a native `ConvolverNode` (normalize = false). The send is constant (1/rc, where rc is the room's critical distance), so the direct-to-reverberant balance follows distance. Near/mid/far outputs come with distance stems in M5. The preview soft clipper has unity gain below −2 dBFS, so preview level matches export. *(Replaced by the D24 limiter after M4.)*
 - **D6/D7.** Colour vowels (y ø) and the Custom flavour panel are deferred (critic: overreach). A bare-vowel syllable is only allowed at phrase start or after a coda, which avoids "ri.i" hiatus.
 - **D8, blocklist.**
   - Size: 146 Tier A and 310 Tier B entries, plus variants (/@r/ → /@/, dropped final glide on 2+ syllable words, every one-phoneme change of 9 swear words), which gives 800 class keys. That is short of the ~1,800 target. The critic advised starting smaller and growing the list from listening reports.
@@ -918,14 +951,12 @@ LOD exists to avoid.
 ### Still open after M4
 - **Your acceptance:** the two criterion readings above (sweep sector level from the engine;
   hush "drops at 15 m" as a 30% fall).
-- **Headroom in small rooms (decision needed).** A Goal or Danger one metre from the listener
-  in the café or restaurant peaks at +25 to +28 dBFS. Joke and Crash peak at −5 and +1.5 dBFS.
-  That is realistic, about 30 dB over chatter, but the export clips; it warns, and preview has
-  a soft clipper. Options:
-  - (a) a deterministic look-ahead peak limiter on export and preview (a spec change;
-    recommended);
-  - (b) lower small-room presets by about 20 dB, which buries normal chatter;
-  - (c) keep the warning and the master slider.
+- ~~Headroom in small rooms.~~ **Resolved 2027-01-01:** the user chose a peak limiter, now
+  built as D24. A Danger 1 m from the café listener, +25 dBFS raw, comes out at −1.00 dBFS with
+  up to 26 dB of gain reduction.
+  - The limiter is a brick wall for short peaks. Under long, heavy reduction (20 dB or more,
+    lasting seconds) it pumps the whole mix. Lowering the master or stepping back from the
+    event sounds better, and the readout shows when this happens.
 - [L] Reaction identification and convincing rating (`M4_reactions/`), and the Goal moving
   round (`M4_goal/`).
 - Claps and chants after a Goal: M5 props.
@@ -935,3 +966,29 @@ LOD exists to avoid.
 - Earlier items: listening tests M1–M3, baseline-laptop speed (this container's Chromium:
   stadium 3.8×, 1k 2.6×, against 4.0× and 2.8× for the M3 build measured today), Firefox and
   Safari, D22 painted zones, near-voice stealing, a CPU readout.
+
+### Output limiter (D24), built 2027-01-01 after the user's choice
+- **Built:**
+  - The `Limiter` class (engine source) and a `crowd-limiter` worklet node for preview.
+  - Export runs the same class over the rendered take, with the master gain in the offline
+    graph.
+  - Limiter checkbox and gain-reduction readout under the output meter; a self-test row.
+  - `tools/heapcheck.js` drives the limiter 12 dB hot: heap flat.
+- **Reviewer findings and what happened:**
+  - The export's gain-reduction figure could miss the last 100 ms and raced the render:
+    fixed. Export now runs the class directly, with no messages.
+  - The readout held the worst value of a whole episode: fixed to the worst of the last 1.5 s.
+  - D23 numbered twice, with stale soft-clipper notes: fixed. The limiter is D24, and the
+    notes are marked superseded.
+  - The self-test could pass with a no-op limiter: fixed. It now requires a raw peak over the
+    ceiling, gain reduction, and a +6 dB master case.
+  - Space on the checkbox toggled the limiter: fixed, it now plays and stops.
+  - Rewind left the preview limiter's state: fixed, it resets.
+  - Loading a preset re-enabled the limiter: fixed, the choice is kept.
+  - The readout sat inside the checkbox label: moved out.
+  - The look-ahead was written twice: one constant, `CE.LIM_LOOK_MS`.
+  - Kept:
+    - the preview node posts one number every 100 ms, the same kind of message as the
+      snapshots;
+    - switching on during play lets the 5 ms already in the delay through unlimited;
+    - after deep reduction, gain takes about 3 s to snap back to exactly 1.

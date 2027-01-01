@@ -60,6 +60,7 @@ button:disabled{opacity:.45;cursor:default}
 #playbtn{font-size:14px;padding:6px 10px}
 #clock{font-family:var(--mono);font-size:18px}
 #meters{width:220px}
+#meters .inline{margin-top:2px;gap:8px} #meters label{gap:5px}
 #meter{width:196px;height:40px;background:var(--panel2);border:1px solid var(--border);border-radius:3px}
 #progress{height:6px;background:var(--panel2);border:1px solid var(--border);border-radius:3px;overflow:hidden}
 #progress div{height:100%;width:0;background:var(--accent)}
@@ -205,7 +206,9 @@ button.rec.on{background:#5a2a20;border-color:var(--neg)}
     </section>
     <section id="meters">
       <h2>Output meter (dBFS)</h2>
-      <canvas id="meter" width="392" height="80" title="Master peak (bright) and RMS (dim), left and right. Near / mid / far stem meters arrive in M5."></canvas>
+      <canvas id="meter" width="392" height="80" title="Master peak (bright) and RMS (dim), left and right, after the limiter. Near / mid / far stem meters arrive in M5."></canvas>
+      <div class="inline"><label class="inline small" title="Output peak limiter (D24): 5 ms look-ahead, ceiling −1 dBFS, in preview and export. Below the ceiling the sound passes untouched. Off gives a raw render that can clip."><input type="checkbox" id="limiter" checked> Limiter −1 dBFS</label>
+        <span class="muted small" id="grv" title="Largest limiter gain reduction in the last 1.5 s.">GR 0.0 dB</span></div>
     </section>
     <section id="timelinesec">
       <h2>Event timeline</h2>
@@ -795,7 +798,7 @@ class Voice {
     const gLs = (this.gLt - this.gL) / n, gRs = (this.gRt - this.gR) / n;
     const r0a = this.ra, r0b = this.rb, r0c = this.rc, Y1 = this.y1, Y2 = this.y2;
     const ua = this.ua, ub = this.ub, uc = this.uc, U1 = this.u1, U2 = this.u2;
-    const breathK = 0.30 * this.breath, gainK = this.gain * 0.055; // about -6 dBFS peak at 1 m: headroom for export, which has no limiter
+    const breathK = 0.30 * this.breath, gainK = this.gain * 0.055; // about -6 dBFS peak at 1 m: headroom before the output limiter (D24)
     for (let i = 0; i < n; i++) {
       if (this.left <= 0 && !this.nextSeg()) break;
       this.left--;
@@ -928,8 +931,8 @@ CE.buildScene = function (presetKey, seed, femaleShare) {
     groups: [], agents: [], nextId: 1};
   if (p.lod) sc.lod = {near: p.lod.near, mid: p.lod.mid};
   // Output trim (dB): a stadium that erupts at a goal is 25 dB louder than its chatter, so its
-  // presets start lower to leave the headroom (the export has no limiter).
-  sc.trim = p.trim || 0; sc.mood = {energy: E_NEUTRAL, feeling: 0, tau: 20}; sc.timeline = []; sc.nextEv = 1;
+  // presets start lower to leave the headroom (the output limiter should only catch peaks).
+  sc.limiter = true; sc.trim = p.trim || 0; sc.mood = {energy: E_NEUTRAL, feeling: 0, tau: 20}; sc.timeline = []; sc.nextEv = 1;
   for (const t of p.tables) CE.addTable(sc, t[0], t[1], t[2]);
   if (p.gen && p.gen.type === 'stadium') CE.genStadium(sc, p.gen.agents);
   return sc;
@@ -1744,6 +1747,46 @@ CE.measureRT60 = function (ir, sr) {
   return -60 / slope;
 };
 
+// ---- Output peak limiter (D24) ----
+// Look-ahead, stereo-linked. The required gain per sample is held in 24-bit fixed point; a
+// sliding minimum over La + 1 samples, box-averaged over La samples, is never above the gain
+// each peak needs when that peak leaves the La-sample delay, so nothing passes the ceiling and
+// nothing overshoots. Integer sums are exact: below the ceiling the output is the input,
+// delayed, bit for bit.
+const LIM_Q = 16777216; CE.LIM_LOOK_MS = 5;
+class Limiter {
+  constructor(sr, lookMs = CE.LIM_LOOK_MS, ceilDb = -1, relMs = 150) {
+    const La = this.La = Math.round(sr * lookMs / 1000);
+    this.ceil = Math.pow(10, ceilDb / 20); this.rel = 1 - Math.exp(-1 / (relMs / 1000 * sr));
+    this.dL = new Float32Array(La); this.dR = new Float32Array(La); this.dp = 0;
+    this.cap = La + 2; this.qv = new Int32Array(this.cap); this.qi = new Float64Array(this.cap); this.qh = 0; this.qt = 0;
+    this.bx = new Int32Array(La).fill(LIM_Q); this.bp = 0; this.sum = La * LIM_Q;
+    this.g = 1; this.n = 0; this.gMin = 1; this.on = true;
+  }
+  process(L, R, n) {
+    const La = this.La, cap = this.cap, qv = this.qv, qi = this.qi, bx = this.bx, dL = this.dL, dR = this.dR, ceil = this.ceil, den = La * LIM_Q;
+    let g = this.g, gMin = this.gMin;
+    for (let i = 0; i < n; i++) {
+      const xl = L[i], xr = R[i], al = xl < 0 ? -xl : xl, ar = xr < 0 ? -xr : xr, pk = al > ar ? al : ar;
+      const q = this.on && pk > ceil ? Math.floor(ceil / pk * LIM_Q) : LIM_Q;
+      // sliding minimum over the last La + 1 samples (monotonic queue)
+      while (this.qt !== this.qh && qv[(this.qt + cap - 1) % cap] >= q) this.qt = (this.qt + cap - 1) % cap;
+      qv[this.qt] = q; qi[this.qt] = this.n; this.qt = (this.qt + 1) % cap;
+      while (qi[this.qh] < this.n - La) this.qh = (this.qh + 1) % cap;
+      const w = qv[this.qh];
+      this.sum += w - bx[this.bp]; bx[this.bp] = w; this.bp = this.bp + 1 === La ? 0 : this.bp + 1;
+      const b = this.sum / den;
+      if (b < g) g = b; else { g += (b - g) * this.rel; if (b - g < 1e-9) g = b; } // release never passes b
+      if (g < gMin) gMin = g;
+      const p = this.dp, yl = dL[p], yr = dR[p]; dL[p] = xl; dR[p] = xr; this.dp = p + 1 === La ? 0 : p + 1;
+      if (g === 1) { L[i] = yl; R[i] = yr; } else { L[i] = yl * g; R[i] = yr * g; }
+      this.n++;
+    }
+    this.g = g; this.gMin = gMin;
+  }
+}
+CE.Limiter = Limiter;
+
 /* ===================== 7. NON-SPEECH SOUNDS ===================== */
 // Footsteps, cloth and props arrive in M5.
 
@@ -1767,6 +1810,23 @@ if (typeof registerProcessor === 'function') {
     }
   }
   registerProcessor('crowd-engine', CrowdProcessor);
+  // The preview output stage (D24): master-gained mix plus reverb in, limited mix out. Reports
+  // the largest gain reduction every 100 ms (a number: a small message, as the snapshots are).
+  // The export runs the same Limiter class over the rendered take.
+  class LimiterProcessor extends AudioWorkletProcessor {
+    constructor(opts) { super(); const o = (opts && opts.processorOptions) || {}; this.lim = new Limiter(sampleRate); this.lim.on = o.on !== false; this.k = 0;
+      this.port.onmessage = (e) => { const m = e.data || {};
+        if (m.type === 'on') this.lim.on = !!m.on;
+        if (m.type === 'reset') { const on = this.lim.on; this.lim = new Limiter(sampleRate); this.lim.on = on; } }; } // a new scene starts as the export does
+    process(inputs, outputs) {
+      const out = outputs[0], L = out[0], R = out[1], inp = inputs[0], n = L.length;
+      if (inp && inp.length) { L.set(inp[0]); R.set(inp.length > 1 ? inp[1] : inp[0]); } else { L.fill(0); R.fill(0); }
+      this.lim.process(L, R, n);
+      if ((this.k += n) >= 4800) { this.k = 0; this.port.postMessage(this.lim.gMin); this.lim.gMin = 1; }
+      return true;
+    }
+  }
+  registerProcessor('crowd-limiter', LimiterProcessor);
 }
 </script>
 
@@ -1955,6 +2015,7 @@ function validScene(j) {
   sc.agents = sc.agents.filter(a => sc.groups.some(g => g.id === a.group));
   sc.nextId = Math.max(0, ...ids) + 1;
   const md = j.mood || {}; sc.mood = {energy: num(md.energy, 0, 1, 0.25), feeling: num(md.feeling, -1, 1, 0), tau: num(md.tau, 5, 120, 20)};
+  sc.limiter = j.limiter !== false;
   sc.trim = num(j.trim, -24, 0, CE.PRESETS[sc.preset].trim || 0); // scenes saved before M4 take their preset's trim
   sc.timeline = []; let evMax = 0;
   for (const e of (Array.isArray(j.timeline) ? j.timeline : []).slice(0, CE.MAX_EVENTS)) {
@@ -2024,6 +2085,7 @@ const App = {
         this.scene = validScene(sc); this.sel = null; this.soloIds = []; Map2D.fit(); this.syncControls(); this.newScene(); this.toast('Scene loaded.'); }
       catch (err) { this.toast('Could not load scene: ' + err.message); } e.target.value = ''; };
     $('playbtn').onclick = () => this.togglePlay();
+    $('limiter').onchange = () => { this.scene.limiter = $('limiter').checked; this.save(); if (this.limiter) this.limiter.port.postMessage({type: 'on', on: this.scene.limiter}); };
     $('export').onclick = () => this.exportTake();
     $('lab-play').onclick = () => this.labPlay(false, false);
     $('lab-q').onclick = () => this.labPlay(true, false);
@@ -2036,12 +2098,13 @@ const App = {
       if ((e.code === 'Delete' || e.code === 'Backspace') && this.selEv != null && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); this.deleteEvent(this.selEv); return; }
       if (e.code !== 'Space') return;
       const el = document.activeElement, tag = el.tagName, type = el.type;
-      if (tag === 'BUTTON' || tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && type !== 'range')) return;
+      if (tag === 'BUTTON' || tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && type !== 'range' && type !== 'checkbox')) return; // Space on a checkbox plays, as on a slider
       e.preventDefault(); if (!e.repeat) this.togglePlay();
     });
   },
   syncControls() {
     const sc = this.scene;
+    $('limiter').checked = sc.limiter !== false; if (this.limiter) this.limiter.port.postMessage({type: 'on', on: sc.limiter !== false});
     $('room').value = sc.room; $('flavour').value = sc.flavour; $('mode').value = sc.mode || 'conversation'; $('seed').value = sc.seed;
     $('nearvoices').value = sc.nearVoices; $('nearvoicesv').textContent = sc.nearVoices;
     const lod = sc.lod || {near: 12, mid: 35};
@@ -2132,7 +2195,7 @@ const App = {
     $('seed').value = sc.seed; this.newScene(); this.toast('Voices re-rolled.');
   },
   loadPreset(k) {
-    this.scene = CE.buildScene(k, this.scene.seed, this.scene.femaleShare ?? 0.5); this.sel = null; this.soloIds = [];
+    const limOn = this.scene.limiter !== false; this.scene = CE.buildScene(k, this.scene.seed, this.scene.femaleShare ?? 0.5); this.scene.limiter = limOn; this.sel = null; this.soloIds = [];
     Map2D.fit(); this.syncControls(); this.newScene(); this.toast(CE.PRESETS[k].name + ' loaded.');
   },
   // A different scene (preset, file, re-roll): no live events, mood or scene time carry over.
@@ -2143,6 +2206,7 @@ const App = {
   // wave in flight; the generation tags snapshots so a stale one is never drawn on a new scene.
   sendScene(rewind) { if (!this.node) return; this.labActive = false; this.gen++;
     this.post({type: 'scene', scene: {...this.scene, timeline: this.engineEvents()}, rewind: !!rewind, gen: this.gen});
+    if (rewind && this.limiter) this.limiter.port.postMessage({type: 'reset'});
     this.post({type: 'solo', ids: this.soloIds}); this.loadIR(); },
   ensureAudio() {
     if (!this._audio) this._audio = this.startAudio().catch((e) => { this._audio = null;
@@ -2155,11 +2219,11 @@ const App = {
     try { await ctx.audioWorklet.addModule(this.workletURL); } catch (e) { ctx.close(); throw new Error('the audio engine did not load (' + e.message + ')'); }
     this.ctx = ctx;
     this.master = ctx.createGain(); this.setMaster(+$('master').value);
-    const clip = ctx.createWaveShaper(); const curve = new Float32Array(1024);
-    // Unity gain below -2 dBFS, soft knee above: preview matches export level. Preview only.
-    for (let i = 0; i < 1024; i++) { const x = (i / 511.5 - 1) * 2, ax = Math.abs(x), k = 0.8;
-      curve[i] = Math.sign(x) * (ax <= k ? ax : k + (1 - k) * Math.tanh((ax - k) / (1 - k))); }
-    clip.curve = curve; clip.oversample = '2x';
+    // The output limiter (D24): the same Limiter class as the export, so preview and take match.
+    const clip = this.limiter = new AudioWorkletNode(ctx, 'crowd-limiter', {numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
+      channelCount: 2, channelCountMode: 'explicit', processorOptions: {on: this.scene.limiter !== false}});
+    this.grHist = []; // [time, dB] per 100 ms report; the readout shows the worst of the last 1.5 s
+    clip.port.onmessage = (e) => { this.grHist.push([performance.now(), 20 * Math.log10(Math.max(1e-6, e.data))]); if (this.grHist.length > 30) this.grHist.shift(); };
     this.analyser = ctx.createChannelSplitter(2);
     this.anL = ctx.createAnalyser(); this.anR = ctx.createAnalyser(); this.anL.fftSize = this.anR.fftSize = 2048;
     this.conv = ctx.createConvolver(); this.conv.normalize = false;
@@ -2280,6 +2344,7 @@ const App = {
     if (ok && this.playing) { const S = this.lastSnap, H = CE.SNAP_HEAD, ag = this.scene.agents;
       for (let i = 0; i < ag.length; i++) if (ag[i].walk) { ag[i].x = +S[H + CE.SNAP_STRIDE * i + 1].toFixed(2); ag[i].y = +S[H + CE.SNAP_STRIDE * i + 2].toFixed(2); } }
     this.drawMeter(); this.drawTimeline();
+    const now = performance.now(); let gr = 0; if (this.playing && this.grHist) for (const [t, d] of this.grHist) if (now - t < 1500 && d < gr) gr = d; if (gr !== this._grShown) { this._grShown = gr; $('grv').textContent = `GR ${gr < -0.05 ? gr.toFixed(1) : '0.0'} dB`; $('grv').style.color = gr < -3 ? '#e0a03c' : ''; }
     requestAnimationFrame(() => this.frame());
   },
   drawMeter() {
@@ -2303,13 +2368,14 @@ const App = {
     const bar = $('progress').firstElementChild; bar.style.width = '0%';
     const t0 = performance.now();
     try {
-      const [L, R] = await renderOffline({scene: this.scene, room: this.scene.room}, len, (p) => bar.style.width = (p * 100).toFixed(0) + '%');
-      const sec = (performance.now() - t0) / 1000;
-      const g = Math.pow(10, +$('master').value / 20); let pk = 0;
-      for (let i = 0; i < L.length; i++) { L[i] *= g; R[i] *= g; pk = Math.max(pk, Math.abs(L[i]), Math.abs(R[i])); }
+      const lim = this.scene.limiter !== false, mdb = +$('master').value;
+      const out = await renderOffline({scene: this.scene, room: this.scene.room, limit: lim, masterDb: mdb}, len, (p) => bar.style.width = (p * 100).toFixed(0) + '%');
+      const [L, R] = out, sec = (performance.now() - t0) / 1000; let pk = 0;
+      for (let i = 0; i < L.length; i++) pk = Math.max(pk, Math.abs(L[i]), Math.abs(R[i]));
       download(wavBlob([L, R]), `${this.scene.preset}_s${this.scene.seed}_${len}s_mix.wav`);
       const pdb = 20 * Math.log10(pk + 1e-12);
       $('exportinfo').textContent = `Rendered ${len} s in ${sec.toFixed(1)} s (${(len / sec).toFixed(1)}× real time). Peak ${pdb.toFixed(1)} dBFS.` +
+        (lim ? (out.gr < -0.05 ? ` Limiter: up to ${(-out.gr).toFixed(1)} dB gain reduction.` : ' Limiter: untouched.') : '') +
         (pk > 1 ? ' CLIPPED: lower the master level and render again.' : '');
       if (pk > 1) this.toast('The take clipped. Lower the master level and render again.');
       bar.style.width = '100%';
@@ -2333,17 +2399,22 @@ function workletURL() {
 
 /* ===================== 10. EXPORT ===================== */
 // Offline render through the same worklet code: same seed and scene, same samples.
+// opts.masterDb: master gain on the mix and the reverb. opts.limit: then the output limiter (D24),
+// the same class as preview, run over the take with its look-ahead compensated, so the take keeps
+// its length and timing; out.gr is the largest gain reduction (dB).
 async function renderOffline(opts, seconds, onProgress) {
   const n = Math.round(seconds * SR);
   const ctx = new OfflineAudioContext({numberOfChannels: 2, length: n, sampleRate: SR});
   await ctx.audioWorklet.addModule(App.workletURL || workletURL());
   const node = new AudioWorkletNode(ctx, 'crowd-engine', {numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [2, 1],
     processorOptions: {scene: opts.scene, lab: opts.lab}});
-  node.connect(ctx.destination, 0);
+  let sink = ctx.destination;
+  if (opts.masterDb) { const mg = ctx.createGain(); mg.gain.value = Math.pow(10, opts.masterDb / 20); mg.connect(ctx.destination); sink = mg; }
+  node.connect(sink, 0);
   if (opts.room && (opts.scene || opts.lab)) {
     const conv = ctx.createConvolver(); conv.normalize = false;
     const [L, R] = CE.genIR(opts.room, opts.scene ? opts.scene.seed : 1, SR); const b = ctx.createBuffer(2, L.length, SR);
-    b.copyToChannel(L, 0); b.copyToChannel(R, 1); conv.buffer = b; node.connect(conv, 1); conv.connect(ctx.destination);
+    b.copyToChannel(L, 0); b.copyToChannel(R, 1); conv.buffer = b; node.connect(conv, 1); conv.connect(sink);
   }
   if (onProgress) { const step = Math.max(1, Math.floor(seconds / 20)); for (let s = step; s < seconds; s += step)
     ctx.suspend(s).then(() => { onProgress(s / seconds); ctx.resume(); }); }
@@ -2352,7 +2423,10 @@ async function renderOffline(opts, seconds, onProgress) {
   for (const l of opts.live || []) ctx.suspend(l.at).then(() => { node.port.postMessage({type: 'event', ev: l.ev}); ctx.resume(); });
   const buf = await ctx.startRendering();
   await new Promise(r => setTimeout(r, 20)); // let the last acks arrive
-  const out = [buf.getChannelData(0), buf.getChannelData(1)]; out.acks = acks; return out;
+  let out = [buf.getChannelData(0), buf.getChannelData(1)], gr = 0;
+  if (opts.limit) { const lim = new CE.Limiter(SR), La = lim.La, L = new Float32Array(n + La), R = new Float32Array(n + La);
+    L.set(out[0]); R.set(out[1]); lim.process(L, R, n + La); out = [L.subarray(La), R.subarray(La)]; gr = 20 * Math.log10(Math.max(1e-6, lim.gMin)); }
+  out.acks = acks; out.gr = gr; return out;
 }
 function wavBlob(chans) { // 24-bit PCM
   const n = chans[0].length, nc = chans.length, ba = 3 * nc, data = new Uint8Array(44 + n * ba), dv = new DataView(data.buffer);
@@ -2508,7 +2582,7 @@ async function selfTest() {
   const box = $('selftest'); box.style.display = 'block';
   const rows = []; const out = {done: false, results: rows};
   window.__selftest = out;
-  const show = () => { box.innerHTML = `<h2 style="font-size:14px;color:#e6ece8">Crowd Engine self-test — M1–M4 machine-checkable criteria</h2>
+  const show = () => { box.innerHTML = `<h2 style="font-size:14px;color:#e6ece8">Crowd Engine self-test — M1–M4 machine-checkable criteria and D24</h2>
     <table><tr><th>Criterion</th><th>Result</th><th>Detail</th></tr>${rows.map(r => `<tr><td>${r.name}</td><td class="${r.status}">${r.status.toUpperCase()}</td><td>${r.detail}</td></tr>`).join('')}</table>
     <p class="muted">${out.done ? 'Done.' : 'Running…'} Listening criteria [L] are not machine-checkable: use Voice Lab → Listening test pack.</p>`; };
   const add = (name, ok, detail) => { rows.push({name, status: ok === null ? 'info' : ok ? 'pass' : 'fail', detail}); show(); };
@@ -2633,7 +2707,7 @@ async function selfTest() {
       'Rng.int': CE.Rng.prototype.int, 'Rng.normal': CE.Rng.prototype.normal, 'Rng.lognormal': CE.Rng.prototype.lognormal,
       'Engine.moodUpdate': CE.Engine.prototype.moodUpdate, 'Engine.impulse': CE.Engine.prototype.impulse, 'Engine.fireEvent': CE.Engine.prototype.fireEvent,
       'Engine.reactAgain': CE.Engine.prototype.reactAgain, 'Engine.hushed': CE.Engine.prototype.hushed, 'Engine.laughMul': CE.Engine.prototype.laughMul,
-      'Voice.style': CE.Voice.prototype.style, 'planCheer': CE.planCheer, 'planGasp': CE.planGasp, 'planScream': CE.planScream};
+      'Limiter.process': CE.Limiter.prototype.process, 'Voice.style': CE.Voice.prototype.style, 'planCheer': CE.planCheer, 'planGasp': CE.planGasp, 'planScream': CE.planScream};
     const bad = [];
     for (const k in fns) { const src = fns[k].toString().replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/'[^']*'|`[^`]*`/g, "''");
       const body = src.slice(src.indexOf('{'));
@@ -2680,6 +2754,19 @@ async function selfTest() {
     add('M4 · same seed and timeline render bit-identical audio, with events placed live and on the timeline', ok,
       `Café with a Crash on the timeline at 1 s; a Joke and a Danger sent live at 3.2 s and 5.1 s (stamped ${tS == null ? 'no answer' : tS.toFixed(4) + ' s and ' + tS2.toFixed(4) + ' s'}), then the same events on the timeline at those stamps: ` +
       `live = timeline ${same(live, t1)}, timeline twice ${same(t1, t2)}; the event changes the render: ${differs}. Live events land on a 512-sample grid, so a recorded take re-renders exactly.`);
+  }
+  // D23: the output limiter
+  {
+    const sc = CE.buildScene('cafe', 1729, 0.5); sc.timeline = [{id: 1, t: 1, type: 'danger', x: sc.listener.x + 1, y: sc.listener.y}];
+    const raw = await renderOffline({scene: sc, room: 'cafe'}, 8), l1 = await renderOffline({scene: sc, room: 'cafe', limit: true}, 8), l2 = await renderOffline({scene: sc, room: 'cafe', limit: true}, 8);
+    const pk = (x) => { let m = 0; for (const c of x) for (let i = 0; i < c.length; i++) m = Math.max(m, Math.abs(c[i])); return m; };
+    const same = (a, b) => { for (let c = 0; c < 2; c++) { if (a[c].length !== b[c].length) return false; for (let i = 0; i < a[c].length; i++) if (a[c][i] !== b[c][i]) return false; } return true; };
+    const q = CE.buildScene('cafe', 77, 0.5), qr = await renderOffline({scene: q, room: 'cafe'}, 6), ql = await renderOffline({scene: q, room: 'cafe', limit: true}, 6);
+    const lm = await renderOffline({scene: sc, room: 'cafe', limit: true, masterDb: 6}, 8);
+    const ceil = Math.pow(10, -1 / 20), ok = pk(raw) > ceil && l1.gr < -1 && pk(l1) <= ceil * 1.000001 && pk(lm) <= ceil * 1.000001 && same(l1, l2) && pk(qr) < ceil && same(qr, ql);
+    add('D24 · output limiter: nothing above −1 dBFS, renders repeat exactly, and a mix below the ceiling passes bit for bit', ok,
+      `Café, a Danger 1 m from the listener: raw peak ${(20 * Math.log10(pk(raw))).toFixed(1)} dBFS → limited ${(20 * Math.log10(pk(l1))).toFixed(2)} dBFS (gain reduction up to ${(-l1.gr).toFixed(1)} dB; with master +6 dB: ${(20 * Math.log10(pk(lm))).toFixed(2)} dBFS); limited twice identical: ${same(l1, l2)}. ` +
+      `Quiet café (peak ${(20 * Math.log10(pk(qr))).toFixed(1)} dBFS) with and without the limiter, look-ahead compensated: identical ${same(qr, ql)}.`);
   }
   out.done = true; show();
 }
